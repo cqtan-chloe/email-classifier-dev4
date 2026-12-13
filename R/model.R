@@ -1,11 +1,14 @@
 # ==== MAINTENANCE NOTES - DO NOT DELETE ====
-# NOTE: R port of emailclf/model.py. Two stages. (1) top-level label: sender rule if the
-#       sender is consistent, else TF-IDF + logistic regression. (2) sub-label: per-account
+# NOTE: R port of emailclf/model.py. Two stages. (1) top-level label: TF-IDF + logistic
+#       regression, or (with use_rules) the sender rule when the sender is consistent. (2) sub-label: per-account
 #       lookup by sender address, then domain; otherwise suggest a new sender sub-label.
 #       A sender that uses several sub-labels (e.g. Grab receipts) gets its
 #       sub-label from a second text model, limited to that sender's sub-labels.
 # NOTE: Top-level labels are learned across both accounts; sub-labels are per account
 #       (e.g. DBS sub-labels exist only in the account linked to DBS).
+# NOTE: Sender rules are always learned (m$rules, saved with the model) but applied only when
+#       classifier_predict(use_rules = TRUE); by default every top-level label comes from the
+#       text model, and source is "model".
 # GOTCHA: Sender rules must be learned from training data only, never the test split,
 #         or evaluation accuracy is inflated.
 # NOTE: tfidf_*() follow scikit-learn TfidfVectorizer(sublinear_tf=True, ngram_range=(1, 2),
@@ -217,7 +220,7 @@ classifier_fit <- function(emails) {
 }
 
 # list(classes, scores, sources). Sender-rule emails score 1 for their rule.
-classifier_top_scores <- function(m, emails, x) {
+classifier_top_scores <- function(m, emails, x, use_rules = FALSE) {
 	classes <- if (!is.na(m$single_top)) m$single_top else m$clf$classes
 	scores <- matrix(0, nrow(emails), length(classes))
 	sources <- rep("model", nrow(emails))
@@ -225,7 +228,7 @@ classifier_top_scores <- function(m, emails, x) {
 		return(list(classes = classes, scores = scores, sources = sources))
 	}
 	rule <- m$rules[match(emails$address, names(m$rules))]
-	is_rule <- !is.na(rule) & nzchar(emails$address)
+	is_rule <- use_rules & !is.na(rule) & nzchar(emails$address)
 	scores[cbind(which(is_rule), match(rule[is_rule], classes))] <- 1 # rule tops come from training
 	sources[is_rule] <- "rule"
 	need <- which(!is_rule)
@@ -240,7 +243,8 @@ classifier_top_scores <- function(m, emails, x) {
 # data.frame label, top, confidence, source, new_sub (one row per email, in order).
 # `x`: the emails' TF-IDF rows when already built, e.g. m$vec$x for the training emails (in the
 # order classifier_fit() saw them); splitting long bodies into words is the slowest step.
-classifier_predict <- function(m, emails, x = NULL) {
+# use_rules: apply the sender rules (m$rules) to the top-level label; off by default.
+classifier_predict <- function(m, emails, x = NULL, use_rules = FALSE) {
 	if (!nrow(emails)) {
 		return(data.frame(label = character(), top = character(), confidence = numeric(), source = character(), new_sub = logical()))
 	}
@@ -250,7 +254,7 @@ classifier_predict <- function(m, emails, x = NULL) {
 	} else if (nrow(x) != nrow(emails)) {
 		stop("classifier_predict: x has ", nrow(x), " rows for ", nrow(emails), " emails")
 	}
-	ts <- classifier_top_scores(m, emails, x)
+	ts <- classifier_top_scores(m, emails, x, use_rules)
 	best <- max.col(ts$scores, ties.method = "first")
 	top <- ts$classes[best]
 	conf <- ts$scores[cbind(seq_along(best), best)]

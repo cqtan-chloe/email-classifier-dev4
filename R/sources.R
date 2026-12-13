@@ -18,6 +18,8 @@
 #         emails; this drops mail whose labels carry raw non-ASCII text (known issue).
 # GOTCHA: Python crashes the whole run on an encoded word with bad base64 (HeaderParseError
 #         is not caught). This port skips that message instead (logged as HeaderParseError).
+# NOTE: Some senders put HTML in the text/plain part; .html_text() keeps only its visible text
+#       (xml2 parser, network off). Mail whose text is only in a text/html part still has no body.
 # NOTE: Messages are read line by line in chunks, so memory stays small for 1.5 GB files.
 #       Lines end at LF or CRLF (readLines); a lone CR inside a body also ends a line.
 # ===========================================
@@ -25,6 +27,12 @@
 MBOX_SUFFIX <- ".mbox"
 LIST_SUFFIX <- ".txt"
 READ_CHUNK <- 100000L
+# Signs that a plain-text body holds HTML: a known tag, or a character entity such as &amp;.
+HTML_TAG_PATTERN <- paste0(
+	"<(html|head|body|div|p|br|hr|table|thead|tbody|td|th|tr|span|a|img|font|style|script|meta|center|",
+	"b|i|u|em|strong|ul|ol|li|h[1-6]|blockquote)\\b[^>]*>"
+)
+HTML_ENTITY_PATTERN <- "&(#[0-9]{1,7}|#x[0-9a-f]{1,6}|[a-z][a-z0-9]{1,31});"
 # Takeout system labels; user labels are everything else.
 MBOX_SYSTEM_LABELS <- c(
 	"inbox", "sent", "important", "unread", "opened", "starred", "archived", "spam", "trash",
@@ -328,6 +336,46 @@ input_files <- function(path) {
 	if (is.na(s)) value else s
 }
 
+# Visible text of a body that holds HTML (tags or entities); other text is returned unchanged.
+# With tags, a space goes before every tag so words in neighbouring cells or lines do not join.
+# With entities only, "<" is escaped first so plain "<name@site.com>" is not taken for a tag.
+# If the parser fails, the text is kept as it is.
+# WARNING: Pass raw bytes to read_html(): a character string that looks like a URL or a file path
+#          is fetched or opened instead of parsed.
+.html_text <- function(text) {
+	tags <- grepl(HTML_TAG_PATTERN, text, ignore.case = TRUE, perl = TRUE)
+	is_html <- tags | grepl(HTML_ENTITY_PATTERN, text, ignore.case = TRUE, perl = TRUE)
+	for (k in which(is_html)) {
+		src <- if (tags[k]) gsub("<", " <", text[k], fixed = TRUE) else gsub("<", "&lt;", text[k], fixed = TRUE)
+		out <- .visible_text(src)
+		if (is.null(out)) out <- .visible_text(.drop_broken_tags(src))
+		if (!is.null(out)) text[k] <- out
+	}
+	text
+}
+
+.visible_text <- function(src) {
+	tryCatch(
+		{
+			doc <- xml2::read_html(charToRaw(enc2utf8(src)), encoding = "UTF-8",
+				options = c("RECOVER", "NOERROR", "NOWARNING", "NONET", "NOBLANKS"))
+			xml2::xml_remove(xml2::xml_find_all(doc, "//script | //style | //head | //noscript | //comment()"))
+			xml2::xml_text(doc)
+		},
+		error = function(e) NULL
+	)
+}
+
+# libxml2 fails ("Memory allocation failed") when the text ends inside a tag, e.g. after an
+# attribute whose closing quote is missing (seen in tracking-pixel <img src="... /> tags).
+# Tags with unpaired quotes and an unfinished tag at the very end are dropped before a retry.
+.drop_broken_tags <- function(src) {
+	m <- gregexpr("<[!/]?[A-Za-z][^<>]*>", src, perl = TRUE)
+	t <- regmatches(src, m)[[1L]]
+	odd <- function(q) lengths(regmatches(t, gregexpr(q, t, fixed = TRUE))) %% 2L == 1L
+	regmatches(src, m)[[1L]] <- ifelse(odd("\"") | odd("'"), " ", t)
+	sub("<[^<>]*$", "", src, perl = TRUE)
+}
 # Whole text: invisible format characters (soft hyphen, zero-width space/joiner, BOM) are removed,
 # as they sit inside words; every run of whitespace or control characters (tabs, line breaks,
 # no-break spaces) becomes one space; ends are trimmed.
@@ -603,7 +651,7 @@ parse_gmail_labels <- function(value, system = FALSE) {
 				msg_id = if (nzchar(id)) id else fallback_id,
 				sender = .decode(vals[["from"]]),
 				subject = .decode(vals[["subject"]]),
-				body = .collapse(body),
+				body = .collapse(.html_text(body)),
 				list_id = .decode(vals[["list-id"]]),
 				labels = list(parse_gmail_labels(vals[["x-gmail-labels"]])),
 				all_labels = list(parse_gmail_labels(vals[["x-gmail-labels"]], system = TRUE)),

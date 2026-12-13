@@ -3,6 +3,8 @@
 #       Emails without a user label are left out (listed in excluded_<dt>.csv). The rest are
 #       split per primary (deepest) label: TRAIN_SHARE go to training, the others are the test
 #       set, whose predictions go to predictions_<dt>.csv. Seed and counts: split_<dt>.json.
+# NOTE: Sender rules are learned and saved in PRIVATE_model_<dt>.rds (m$rules) on every run, but
+#       applied to predictions only with --use-rules.
 # NOTE: Without --seed the split uses DEFAULT_SEED, so runs are comparable; it is the seed of the
 #       first real-mail split (out4/20261213_133649_realmail).
 # WARNING: Unlike Python, which trains on all labelled mail and predicts the unlabelled, this
@@ -21,6 +23,10 @@
 #       the labels. The file names are the owner's choice: keep them.
 # GOTCHA: In the .csv copies the labels list columns are one field each in X-Gmail-Labels form
 #         (labels joined with ",", each quoted when needed); parse_gmail_labels() reads it back.
+# GOTCHA: PRIVATE_*.csv are made for Excel: UTF-8 with a BOM (else non-ASCII text is garbled),
+#         line breaks in a field become spaces, and text longer than an Excel cell (32,767 UTF-16
+#         units) is cut with EXCEL_CUT_MARK; Excel would spill the rest into other cells. The
+#         .rds copies keep every value whole. In R read them with read.csv(fileEncoding = "UTF-8-BOM").
 # NOTE: isExactly: predicted_label is the email's primary user label (what the model was trained
 #       to give). isIn: it is one of the user labels. completelyWrong: its top-level label is the
 #       top level of none of them.
@@ -36,6 +42,8 @@
 # ===========================================
 
 LOCK_TIMEOUT <- 1
+EXCEL_CELL_MAX <- 32767L
+EXCEL_CUT_MARK <- " [cut to fit an Excel cell; the .rds file has the whole text]"
 TRAIN_SHARE <- 0.75
 DEFAULT_SEED <- 1072633227L
 LOCK_POLL <- 0.05
@@ -71,12 +79,28 @@ load_emails <- function(mboxes) {
 	x
 }
 
-.write_csv <- function(path, header, cols) {
+.write_csv <- function(path, header, cols, bom = FALSE) {
 	rows <- do.call(paste, c(lapply(cols, .csv_field), sep = ","))
 	text <- paste0(paste(c(paste(header, collapse = ","), rows), collapse = "\r\n"), "\r\n")
 	con <- file(path, open = "wb")
 	on.exit(close(con))
+	if (bom) writeBin(as.raw(c(0xef, 0xbb, 0xbf)), con)
 	writeBin(charToRaw(enc2utf8(text)), con)
+}
+
+# Text that fits one Excel cell: line breaks become spaces; over EXCEL_CELL_MAX UTF-16 units
+# (characters beyond U+FFFF, e.g. emoji, count twice) it is cut and marked.
+.excel_text <- function(x) {
+	x <- gsub("[\r\n]+", " ", x)
+	long <- which(nchar(x) > (EXCEL_CELL_MAX - nchar(EXCEL_CUT_MARK)) %/% 2L)
+	for (k in long) {
+		u <- utf8ToInt(x[k])
+		units <- cumsum(1L + (u > 0xFFFFL))
+		if (units[length(units)] > EXCEL_CELL_MAX) {
+			x[k] <- paste0(intToUtf8(u[units <= EXCEL_CELL_MAX - nchar(EXCEL_CUT_MARK)]), EXCEL_CUT_MARK)
+		}
+	}
+	x
 }
 
 # File beside `path` (predictions_<dt>.csv) with the same <dt>: <name>_<dt>.<ext>.
@@ -122,14 +146,14 @@ split_train_test <- function(lab, share = TRAIN_SHARE) {
 	csv <- .private_path(path, name, "csv")
 	guard_note_write(csv)
 	cols <- lapply(out, function(col) if (is.list(col)) vapply(col, function(l) paste(.csv_field(l), collapse = ","), "") else col)
-	.write_csv(csv, names(out), cols)
+	.write_csv(csv, names(out), lapply(cols, .excel_text), bom = TRUE)
 }
 
 .pct <- function(n, total) sprintf("%.2f%%", 100 * n / total)
 
 # Leave out emails without a user label, split the rest, train, and write the test predictions
 # to `path`. Returns c(trained on, tested).
-predict_to_csv <- function(emails, path, seed = DEFAULT_SEED) {
+predict_to_csv <- function(emails, path, seed = DEFAULT_SEED, use_rules = FALSE) {
 	lab <- vapply(emails$labels, primary_label, "")
 	keep <- nzchar(lab)
 	excluded <- emails[!keep, , drop = FALSE]
@@ -149,7 +173,7 @@ predict_to_csv <- function(emails, path, seed = DEFAULT_SEED) {
 	writeLines(jsonlite::toJSON(list(
 		seed = seed, train_share = TRAIN_SHARE, rng_kind = RNGkind(), r_version = R.version.string,
 		emails_in = length(keep), excluded = nrow(excluded), used = nrow(emails), train = nrow(train), test = nrow(test),
-		labels = length(unique(lab)), labels_in_test = n_test_labels
+		labels = length(unique(lab)), labels_in_test = n_test_labels, use_rules = use_rules
 	), auto_unbox = TRUE, pretty = 2), split_path)
 	log_info(sprintf(
 		"Left out %d of %d emails without a user label (listed in %s)", nrow(excluded), length(keep), basename(ex_path)
@@ -161,7 +185,8 @@ predict_to_csv <- function(emails, path, seed = DEFAULT_SEED) {
 	log_info(sprintf("%d of %d labels have test emails", n_test_labels, length(unique(lab))))
 	m <- classifier_fit(train)
 	.save_rds(m, .private_path(path, "model", "rds"))
-	p <- classifier_predict(m, test)
+	log_info(sprintf("Sender rules: %d learned, %s", length(m$rules), if (use_rules) "applied (--use-rules)" else "not applied"))
+	p <- classifier_predict(m, test, use_rules = use_rules)
 	.save_rds(p, .private_path(path, "p", "rds"))
 	guard_note_write(path)
 	.write_csv(
@@ -170,7 +195,7 @@ predict_to_csv <- function(emails, path, seed = DEFAULT_SEED) {
 	)
 	.save_with_predictions(test, p, path, "todo")
 	# Every training email has a label, so m$vec$x holds their rows in this order: no second split.
-	p_t <- classifier_predict(m, train, x = m$vec$x)
+	p_t <- classifier_predict(m, train, x = m$vec$x, use_rules = use_rules)
 	.save_with_predictions(train, p_t, path, "labelled")
 	for (s in list(list("training", p_t, lab[is_train]), list("test", p, lab[!is_train]))) {
 		same <- sum(s[[2L]]$label == s[[3L]])
@@ -227,7 +252,7 @@ lock_release <- function(lock) {
 	guard_note_delete(lock)
 }
 
-.run <- function(mboxes, out, path, seed = DEFAULT_SEED) {
+.run <- function(mboxes, out, path, seed = DEFAULT_SEED, use_rules = FALSE) {
 	dir.create(out, recursive = TRUE, showWarnings = FALSE)
 	lock <- .lock_path(out)
 	if (!lock_acquire(lock)) {
@@ -237,7 +262,7 @@ lock_release <- function(lock) {
 	on.exit(lock_release(lock))
 	tryCatch(
 		{
-			n <- predict_to_csv(load_emails(mboxes), path, seed)
+			n <- predict_to_csv(load_emails(mboxes), path, seed, use_rules)
 			cat(sprintf("Trained on %d, predicted %d test emails -> %s\n", n[1L], n[2L], .show_path(path)))
 			0L
 		},
@@ -248,10 +273,10 @@ lock_release <- function(lock) {
 	)
 }
 
-USAGE <- "usage: emailclf [-h] [--out-dir OUT_DIR] [--seed SEED] input"
+USAGE <- "usage: emailclf [-h] [--out-dir OUT_DIR] [--seed SEED] [--use-rules] input"
 
 .parse_args <- function(argv) {
-	out <- list(input = NA_character_, out_dir = "output", seed = DEFAULT_SEED)
+	out <- list(input = NA_character_, out_dir = "output", seed = DEFAULT_SEED, use_rules = FALSE)
 	i <- 1L
 	while (i <= length(argv)) {
 		a <- argv[i]
@@ -267,6 +292,8 @@ USAGE <- "usage: emailclf [-h] [--out-dir OUT_DIR] [--seed SEED] input"
 			i <- i + 1L
 		} else if (startsWith(a, "--out-dir=")) {
 			out$out_dir <- sub("^--out-dir=", "", a)
+		} else if (a == "--use-rules") {
+			out$use_rules <- TRUE
 		} else if (a == "--seed" || startsWith(a, "--seed=")) {
 			v <- if (a == "--seed") argv[i + 1L] else sub("^--seed=", "", a)
 			if (a == "--seed") i <- i + 1L
@@ -310,7 +337,7 @@ main <- function(argv = commandArgs(TRUE)) {
 		{
 			mboxes <- input_files(args$input)
 			guard_add_inputs(mboxes)
-			code <- .run(mboxes, out, file.path(out, sprintf("predictions_%s.csv", stamp)), args$seed)
+			code <- .run(mboxes, out, file.path(out, sprintf("predictions_%s.csv", stamp)), args$seed, args$use_rules)
 			guard_exit()
 		},
 		emailclf_input_error = function(e) {
