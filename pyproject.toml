@@ -1,0 +1,32 @@
+[project]
+name = "emailclf"
+version = "0.1.0"
+description = "Local email classifier trained on Grok-labelled Gmail"
+requires-python = ">=3.11"
+dependencies = [
+	"numpy",
+	"scipy",
+	"scikit-learn>=1.4",
+	"filelock>=3.12",
+]
+
+[project.optional-dependencies]
+dev = ["pytest", "ruff", "pyright", "bandit"]
+
+[tool.ruff]
+line-length = 140
+target-version = "py311"
+
+[tool.ruff.format]
+indent-style = "tab"
+
+[tool.ruff.lint]
+select = ["ALL"]
+ignore = ["D", "W191", "E101", "COM812", "T201", "ANN401", "PLR2004", "FBT", "PLC0415", "ERA001", "S101", "INP001", "TC003", "CPY001"]
+
+[tool.pyright]
+include = ["emailclf", "tests", "samples"]
+
+[tool.coverage.run]
+# Backups (c_bak_*) and temp files (c_tmp_*) are not package code; never count them.
+omit = ["*/c_bak_*", "*/c_tmp_*"]

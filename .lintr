@@ -1,0 +1,8 @@
+linters: linters_with_defaults(
+    line_length_linter(140),
+    assignment_linter(operator = c("<-", "<<-")),
+    indentation_linter = NULL,
+    whitespace_linter = NULL,
+    object_name_linter = NULL
+  )
+encoding: "UTF-8"

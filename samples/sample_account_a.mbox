@@ -1,0 +1,48 @@
+From sample@example.invalid Thu Jan  1 00:00:00 1970
+Message-ID: <c01@sample>
+From: StoreA <deals@storea.example>
+Subject: Weekend sale
+X-Gmail-Labels: Inbox,Shopping/StoreA
+
+Big weekend sale on everything.
+
+From sample@example.invalid Thu Jan  1 00:00:00 1970
+Message-ID: <c02@sample>
+From: StoreA <news@storea.example>
+Subject: This week
+X-Gmail-Labels: Inbox,Opened,
+ Shopping/StoreA Weekly
+ Deals
+
+Weekly deals.
+
+From sample@example.invalid Thu Jan  1 00:00:00 1970
+Message-ID: <c03@sample>
+From: Utility <bills@utility.example>
+Subject: Your bill
+X-Gmail-Labels: "Bills/Power, Water",Important
+
+Your monthly bill is ready.
+
+From sample@example.invalid Thu Jan  1 00:00:00 1970
+Message-ID: <c04@sample>
+From: Someone <someone@example.org>
+Subject: Hello
+X-Gmail-Labels: Inbox,Bin,Category purchases,Unread
+
+Hi.
+
+From sample@example.invalid Thu Jan  1 00:00:00 1970
+Message-ID: <c05@sample>
+From: Notices <notices@example.org>
+X-Gmail-Labels: Notices
+
+
+From sample@example.invalid Thu Jan  1 00:00:00 1970
+Message-ID: <c06@sample>
+From: Just A Name
+Subject: Note
+X-Gmail-Labels: People/Unknown
+
+A note.
+

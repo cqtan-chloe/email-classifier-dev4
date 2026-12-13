@@ -1,0 +1,41 @@
+From sample@example.invalid Thu Jan  1 00:00:00 1970
+Message-ID: <c07@sample>
+From: BankX <alerts@bankx.example>
+Subject: Statement ready
+X-Gmail-Labels: Bank/BankX
+
+Your statement is ready.
+
+From sample@example.invalid Thu Jan  1 00:00:00 1970
+Message-ID: <c08@sample>
+From: AirlineY <trips@airliney.example>
+Subject: =?UTF-8?B?RmxpZ2h0IGJvb2tlZA==?=
+X-Gmail-Labels: Travel/AirlineY
+
+Booking confirmed.
+
+From sample@example.invalid Thu Jan  1 00:00:00 1970
+Message-ID: <c09@sample>
+From: RideZ <receipts@ridez.example>
+Subject: Your food order receipt
+X-Gmail-Labels: Rides/RideZ Food
+
+Thanks for your food order.
+
+From sample@example.invalid Thu Jan  1 00:00:00 1970
+Message-ID: <c10@sample>
+From: RideZ <receipts@ridez.example>
+Subject: Your car trip receipt
+X-Gmail-Labels: Rides/RideZ Car
+
+Thanks for riding with us.
+
+From sample@example.invalid Thu Jan  1 00:00:00 1970
+Message-ID: <c11@sample>
+From: Friend <friend@example.net>
+Subject: Coffee
+X-Gmail-Labels: People/Friend
+Content-Type: text/plain; charset=iso-8859-1
+
+Café tomorrow?
+

@@ -1,0 +1,12 @@
+case,file,msg_id,scenario,requirement,expected
+01,sample_account_a.mbox,<c01@sample>,plain message with one sub-label,R4,labels=Shopping/StoreA;address=deals@storea.example
+02,sample_account_a.mbox,<c02@sample>,label line folded over two lines,R5,labels=Shopping/StoreA Weekly Deals
+03,sample_account_a.mbox,<c03@sample>,label containing a comma (quoted),R5,"labels=Bills/Power, Water"
+04,sample_account_a.mbox,<c04@sample>,"Gmail system labels only (Inbox, Bin, Category ...)",R5,labels=
+05,sample_account_a.mbox,<c05@sample>,no subject and empty body,R10,labels=Notices;subject=
+06,sample_account_a.mbox,<c06@sample>,sender with a name but no address,R10,labels=People/Unknown;address=
+07,sample_account_b.mbox,<c07@sample>,sender that exists only in account b,R4,labels=Bank/BankX;address=alerts@bankx.example
+08,sample_account_b.mbox,<c08@sample>,"encoded subject (UTF-8, base64)",R10,labels=Travel/AirlineY;subject=Flight booked
+09,sample_account_b.mbox,<c09@sample>,"one sender, two sub-labels (first)",R4,labels=Rides/RideZ Food
+10,sample_account_b.mbox,<c10@sample>,"one sender, two sub-labels (second)",R4,labels=Rides/RideZ Car
+11,sample_account_b.mbox,<c11@sample>,body in a non-UTF-8 charset (ISO-8859-1),R10,labels=People/Friend;address=friend@example.net

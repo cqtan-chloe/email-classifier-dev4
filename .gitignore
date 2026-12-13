@@ -1,0 +1,42 @@
+# Local backups and temp files
+c_bak_*
+c_tmp_*
+c_logs_*
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+
+# Secrets and private mail data - never commit
+credentials*.json
+token*.json
+.env
+*.mbox
+# Made-up sample mail (generic labels only) is safe to commit.
+!samples/*.mbox
+*.eml
+data/
+.tokens/
+output/
+*.lock
+predictions_*.csv
+
+# Project-folder files, in case they are ever copied into the repo
+settings.toml
+out/
+out1/
+*.egg-info/
+.coverage
+
+# Word lock files and model checkpoints written by training libraries
+~$*
+checkpoints/
+
+# R session files
+.Rhistory
+.RData
+.Rproj.user/
