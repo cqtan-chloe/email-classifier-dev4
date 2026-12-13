@@ -53,7 +53,7 @@ generate <- function(n, seed = 0L, accounts = c("a@example.com", "b@example.com"
 	on.exit(if (is.null(old)) rm(".Random.seed", envir = globalenv()) else assign(".Random.seed", old, envir = globalenv()))
 	set.seed(seed)
 	tops <- names(SCHEME)
-	acc <- sender <- subject <- snippet <- character(n)
+	acc <- sender <- subject <- body <- character(n)
 	labels <- vector("list", n)
 	for (i in seq_len(n)) {
 		top <- .pick(tops)
@@ -65,12 +65,12 @@ generate <- function(n, seed = 0L, accounts = c("a@example.com", "b@example.com"
 		subject[i] <- sub("{n}", sample.int(9990L, 1L) + 9L, .pick(sc[[3L]]), fixed = TRUE)
 		local <- if (dom == "gmail.com") gsub(" ", ".", tolower(name), fixed = TRUE) else .pick(c("no-reply", "info", "news"))
 		sender[i] <- sprintf("%s <%s@%s>", name, local, dom)
-		snippet[i] <- sprintf("%s. Hello, this is a message from %s.", subject[i], name)
+		body[i] <- sprintf("%s. Hello, this is a message from %s.", subject[i], name)
 		labels[[i]] <- if (sc[[1L]]) paste0(top, "/", name) else top
 	}
 	new_emails(
 		account = acc, msg_id = sprintf("syn%d", seq_len(n) - 1L), sender = sender, subject = subject,
-		snippet = snippet, labels = labels
+		body = body, labels = labels
 	)
 }
 
@@ -119,7 +119,7 @@ write_mbox <- function(path, emails, realistic = TRUE) {
 			quoted <- ifelse(grepl(",", lab, fixed = TRUE), paste0("\"", lab, "\""), lab)
 			h <- c(h, paste("X-Gmail-Labels:", paste(quoted, collapse = ",")))
 		}
-		b <- .body_lines(if (nzchar(e$snippet)) e$snippet else "hello")
+		b <- .body_lines(if (nzchar(e$body)) e$body else "hello")
 		h <- c(h, "Content-Type: text/plain; charset=\"utf-8\"", paste("Content-Transfer-Encoding:", b$cte), "MIME-Version: 1.0")
 		out <- c(out, from_line, h, "", b$lines, "")
 	}

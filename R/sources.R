@@ -24,7 +24,6 @@
 
 MBOX_SUFFIX <- ".mbox"
 LIST_SUFFIX <- ".txt"
-SNIPPET_LEN <- 200L
 READ_CHUNK <- 100000L
 # Takeout system labels; user labels are everything else.
 MBOX_SYSTEM_LABELS <- c(
@@ -152,7 +151,7 @@ input_files <- function(path) {
 }
 
 # UTF-8 bytes to a string. R strings cannot hold NUL (Python's can): NUL becomes U+FFFD, which,
-# like NUL, is neither a word character nor whitespace, so tokens and snippet length match Python.
+# like NUL, is neither a word character nor whitespace, so tokens match Python.
 .utf8_text <- function(r) {
 	nul <- r == as.raw(0L)
 	if (any(nul)) r <- .replace_bytes(r, nul)
@@ -329,9 +328,13 @@ input_files <- function(path) {
 	if (is.na(s)) value else s
 }
 
-.collapse <- function(text, limit = SNIPPET_LEN) {
-	s <- gsub("(*UCP)[\\s\\x{1c}-\\x{1f}]+", " ", text, perl = TRUE)
-	substr(gsub("^ | $", "", s), 1L, limit)
+# Whole text: invisible format characters (soft hyphen, zero-width space/joiner, BOM) are removed,
+# as they sit inside words; every run of whitespace or control characters (tabs, line breaks,
+# no-break spaces) becomes one space; ends are trimmed.
+.collapse <- function(text) {
+	s <- gsub("(*UCP)\\p{Cf}+", "", text, perl = TRUE)
+	s <- gsub("(*UCP)[\\s\\p{Cc}]+", " ", s, perl = TRUE)
+	gsub("^ | $", "", s)
 }
 
 # One CSV row as Python csv.reader(skipinitialspace=True) reads it.
@@ -581,7 +584,7 @@ parse_gmail_labels <- function(value, system = FALSE) {
 	cs <- if (is.na(cs) || grepl("[^ -~]", cs)) "utf-8" else tolower(cs)
 	s <- .decode_bytes(.payload_bytes(hit$part), cs)
 	if (is.na(s)) s <- .decode_bytes(.payload_bytes(hit$part), "utf-8")
-	s
+	if (is.na(s)) "" else s
 }
 
 # One parsed message (lines after the From_ line) to an Email row, or a skip reason.
@@ -600,7 +603,7 @@ parse_gmail_labels <- function(value, system = FALSE) {
 				msg_id = if (nzchar(id)) id else fallback_id,
 				sender = .decode(vals[["from"]]),
 				subject = .decode(vals[["subject"]]),
-				snippet = .collapse(body),
+				body = .collapse(body),
 				list_id = .decode(vals[["list-id"]]),
 				labels = list(parse_gmail_labels(vals[["x-gmail-labels"]])),
 				all_labels = list(parse_gmail_labels(vals[["x-gmail-labels"]], system = TRUE)),

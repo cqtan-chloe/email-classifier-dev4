@@ -3,8 +3,10 @@
 #       columns `labels` (user labels: what the model learns) and `all_labels` (every Gmail label,
 #       system ones such as Inbox, Bin and Category included; R only, for inspection);
 #       address, display_name and domain are added by email_fields().
-# NOTE: Email holds only what classification needs (headers + short snippet).
-#       Never add full bodies: the privacy rule is that email text stays in memory.
+# NOTE: Email holds what classification needs: headers and `body`, the whole text of the first
+#       text/plain part with whitespace runs collapsed (the owner asked for whole bodies, not a
+#       200-character snippet). Bodies reach disk only in main.R's PRIVATE_* outputs.
+# GOTCHA: body is "" for mail whose text is only in HTML (no text/plain part, or an empty one).
 # GOTCHA: Gmail ignores dots in addresses; sender keys are lower-cased but dots kept,
 #         because other providers do not ignore them.
 # GOTCHA: A message may carry several user labels (e.g. parent and child).
@@ -20,12 +22,12 @@
 SEP <- "/"
 
 new_emails <- function(account = character(), msg_id = character(), sender = character(), subject = character(),
-	snippet = character(), list_id = character(), labels = list(), date = character(), all_labels = list()) {
+	body = character(), list_id = character(), labels = list(), date = character(), all_labels = list()) {
 	n <- length(account)
 	fill <- function(x) if (length(x) == n) x else rep_len(if (length(x)) x else "", n)
 	df <- data.frame(
 		account = account, msg_id = fill(msg_id), sender = fill(sender), subject = fill(subject),
-		snippet = fill(snippet), list_id = fill(list_id), date = fill(date), stringsAsFactors = FALSE
+		body = fill(body), list_id = fill(list_id), date = fill(date), stringsAsFactors = FALSE
 	)
 	df$labels <- if (length(labels) == n) labels else rep(list(character()), n)
 	df$all_labels <- if (length(all_labels) == n) all_labels else df$labels

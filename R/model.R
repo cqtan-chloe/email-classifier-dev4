@@ -8,8 +8,11 @@
 #       (e.g. DBS sub-labels exist only in the account linked to DBS).
 # GOTCHA: Sender rules must be learned from training data only, never the test split,
 #         or evaluation accuracy is inflated.
-# NOTE: tfidf_*() reproduce scikit-learn TfidfVectorizer(sublinear_tf=True, ngram_range=(1, 2),
-#       token_pattern=WORD_PATTERN, lowercase=True): smooth idf ln((1+n)/(1+df))+1, rows L2-normed.
+# NOTE: tfidf_*() follow scikit-learn TfidfVectorizer(sublinear_tf=True, ngram_range=(1, 2),
+#       token_pattern=WORD_PATTERN, lowercase=True, min_df=MIN_DF): smooth idf ln((1+n)/(1+df))+1,
+#       rows L2-normed; but single sender/domain/list tokens are kept below MIN_DF.
+# WARNING: Whole email bodies give ~800k terms on the real mail, 75% of them in one email; without
+#          MIN_DF the top model (terms x 34 labels) needs > 5 GB in L-BFGS-B and the run fails.
 # NOTE: lr_fit() minimises the same objective as scikit-learn LogisticRegression(lbfgs, L2):
 #       sum(w_i * loss_i)/sum(w) + ||W||^2/(2*C*sum(w)), intercept unpenalised; binary uses one
 #       sigmoid, more classes a softmax. stats::optim L-BFGS-B with scipy's tolerances
@@ -27,6 +30,9 @@ SUB_USE_SHARE <- 0.5
 WORD_PATTERN <- "(*UCP)[\\w@.\\-]{2,}"
 LR_C <- 30
 LR_MAX_ITER <- 3000L
+# Terms in fewer training emails are dropped (sender, domain and list tokens are always kept).
+MIN_DF <- 2L
+KEEP_TOKEN_PATTERN <- "^z(addr|dom|domp|list)_[^ ]*$"
 KEY_SEP <- "\x1f"
 
 features <- function(emails) {
@@ -47,7 +53,7 @@ features <- function(emails) {
 	# Same string as Python's " ".join([...]): no separator for an empty list of domain parts.
 	head <- paste(paste0("zaddr_", emails$address), paste0("zdom_", dom), list_tok)
 	head <- ifelse(nzchar(domp), paste(head, domp), head)
-	paste(head, emails$display_name, emails$subject, emails$subject, emails$snippet)
+	paste(head, emails$display_name, emails$subject, emails$subject, emails$body)
 }
 
 .terms <- function(docs) {
@@ -67,11 +73,15 @@ features <- function(emails) {
 	Matrix::Diagonal(x = 1 / norm) %*% x
 }
 
-tfidf_fit <- function(docs) {
+# Like TfidfVectorizer(min_df = min_df), except single sender/domain/list tokens are kept even when
+# rare: one training email from a sender is enough to recognise that sender's other mail.
+tfidf_fit <- function(docs, min_df = MIN_DF) {
 	terms <- .terms(docs)
 	vocab <- unique(unlist(terms))
 	df <- tabulate(match(unlist(lapply(terms, unique)), vocab), length(vocab))
-	idf <- log((1 + length(docs)) / (1 + df)) + 1
+	keep <- df >= min_df | grepl(KEEP_TOKEN_PATTERN, vocab)
+	vocab <- vocab[keep]
+	idf <- log((1 + length(docs)) / (1 + df[keep])) + 1
 	list(vocab = vocab, idf = idf, x = .tfidf_matrix(terms, vocab, idf))
 }
 
@@ -197,7 +207,12 @@ classifier_fit <- function(emails) {
 	if (is.na(m$single_top)) m$clf <- lr_fit(x, tops, balanced = TRUE)
 	rows <- which(addr_key %in% names(m$sub_choices) & has_addr)
 	m$sub_model <- length(unique(subs[rows])) > 1L
-	if (m$sub_model) m$sub_clf <- lr_fit(x[rows, , drop = FALSE], subs[rows])
+	# Only the columns its rows use: other weights would end at 0 anyway (their gradient is just the
+	# L2 term), and fitting them all needs memory for classes x the whole vocabulary.
+	if (m$sub_model) {
+		m$sub_cols <- which(Matrix::colSums(x[rows, , drop = FALSE] != 0) > 0)
+		m$sub_clf <- lr_fit(x[rows, m$sub_cols, drop = FALSE], subs[rows])
+	}
 	m
 }
 
@@ -223,12 +238,18 @@ classifier_top_scores <- function(m, emails, x) {
 }
 
 # data.frame label, top, confidence, source, new_sub (one row per email, in order).
-classifier_predict <- function(m, emails) {
+# `x`: the emails' TF-IDF rows when already built, e.g. m$vec$x for the training emails (in the
+# order classifier_fit() saw them); splitting long bodies into words is the slowest step.
+classifier_predict <- function(m, emails, x = NULL) {
 	if (!nrow(emails)) {
 		return(data.frame(label = character(), top = character(), confidence = numeric(), source = character(), new_sub = logical()))
 	}
 	emails <- email_fields(emails)
-	x <- tfidf_transform(m$vec, features(emails))
+	if (is.null(x)) {
+		x <- tfidf_transform(m$vec, features(emails))
+	} else if (nrow(x) != nrow(emails)) {
+		stop("classifier_predict: x has ", nrow(x), " rows for ", nrow(emails), " emails")
+	}
 	ts <- classifier_top_scores(m, emails, x)
 	best <- max.col(ts$scores, ties.method = "first")
 	top <- ts$classes[best]
@@ -239,7 +260,7 @@ classifier_predict <- function(m, emails) {
 	done <- rep(FALSE, length(top))
 	multi <- which(key %in% names(m$sub_choices) & nzchar(emails$address))
 	if (length(multi) && m$sub_model) {
-		p <- lr_predict_proba(m$sub_clf, x[multi, , drop = FALSE])
+		p <- lr_predict_proba(m$sub_clf, x[multi, m$sub_cols, drop = FALSE])
 		for (r in seq_along(multi)) {
 			ch <- m$sub_choices[[key[multi[r]]]]
 			pr <- p[r, match(ch, m$sub_clf$classes)]

@@ -1,20 +1,29 @@
 # ==== MAINTENANCE NOTES - DO NOT DELETE ====
-# NOTE: R port of emailclf/__main__.py. Usage: Rscript R/main.R INPUT [--out-dir DIR]
-#       Model output only: trains on the labelled emails of the input and writes the
-#       predictions for the unlabelled ones to predictions_<dt>.csv. No evaluation.
-# WARNING: predictions_<dt>.csv holds account, Message-ID and prediction only. The PRIVATE_*
-#          files beside it hold the full emails (senders, subjects, snippets) and the model
+# NOTE: Started from emailclf/__main__.py. Usage: Rscript R/main.R INPUT [--out-dir DIR] [--seed N]
+#       Emails without a user label are left out (listed in excluded_<dt>.csv). The rest are
+#       split per primary (deepest) label: TRAIN_SHARE go to training, the others are the test
+#       set, whose predictions go to predictions_<dt>.csv. Seed and counts: split_<dt>.json.
+# NOTE: Without --seed the split uses DEFAULT_SEED, so runs are comparable; it is the seed of the
+#       first real-mail split (out4/20261213_133649_realmail).
+# WARNING: Unlike Python, which trains on all labelled mail and predicts the unlabelled, this
+#          evaluates on a held-out split, so predictions_<dt>.csv no longer matches Python's.
+# NOTE: The first email of each label (input order) is always in training, so every label is
+#       learnable; a label with 1 or 2 emails is then all training and has no test emails.
+# GOTCHA: The split must not depend on locale: labels are grouped in first-seen order, never by
+#         sort, so one seed gives the same split on every machine with the same R RNG settings.
+# WARNING: predictions_<dt>.csv and excluded_<dt>.csv hold account and Message-ID only. The
+#          PRIVATE_* files hold the full emails (senders, subjects, bodies) and the model
 #          (its vocabulary and rules hold addresses): owner only, never commit or share them.
 # NOTE: PRIVATE_model_<dt>.rds is classifier_fit()'s list (`m`), PRIVATE_p_<dt>.rds is
-#       classifier_predict()'s data.frame for the unlabelled emails (`p`). PRIVATE_todo_* and
-#       PRIVATE_labelled_* (.rds and .csv) are the emails with their predictions appended; the
-#       labelled set is predicted by the model trained on it, to see if it recreates the labels.
+#       classifier_predict()'s data.frame for the test emails (`p`). PRIVATE_todo_* (test set) and
+#       PRIVATE_labelled_* (training set), .rds and .csv, are the emails with their predictions
+#       appended; the training set is predicted by the model trained on it, to see if it recreates
+#       the labels. The file names are the owner's choice: keep them.
 # GOTCHA: In the .csv copies the labels list columns are one field each in X-Gmail-Labels form
 #         (labels joined with ",", each quoted when needed); parse_gmail_labels() reads it back.
 # NOTE: isExactly: predicted_label is the email's primary user label (what the model was trained
 #       to give). isIn: it is one of the user labels. completelyWrong: its top-level label is the
-#       top level of none of them. Unlabelled emails have no user labels, so there all three
-#       just say "no answer to compare with" (False, False, True).
+#       top level of none of them.
 # NOTE: A lock beside the output folder (<out-dir>.lock, a directory holding the owner's PID)
 #       stops two runs writing there at once. dir.create() is atomic, so only one run wins;
 #       a lock whose PID is no longer running is left over from a crash and is removed.
@@ -27,6 +36,8 @@
 # ===========================================
 
 LOCK_TIMEOUT <- 1
+TRAIN_SHARE <- 0.75
+DEFAULT_SEED <- 1072633227L
 LOCK_POLL <- 0.05
 
 # Folder of this file: from source() when sourced, else from Rscript's --file argument.
@@ -68,9 +79,23 @@ load_emails <- function(mboxes) {
 	writeBin(charToRaw(enc2utf8(text)), con)
 }
 
-# File beside `path` (predictions_<dt>.csv) with the same <dt>: PRIVATE_<name>_<dt>.<ext>.
-.private_path <- function(path, name, ext) {
-	file.path(dirname(path), sub("^predictions_(.*)\\.csv$", sprintf("PRIVATE_%s_\\1.%s", name, ext), basename(path)))
+# File beside `path` (predictions_<dt>.csv) with the same <dt>: <name>_<dt>.<ext>.
+.out_path <- function(path, name, ext) {
+	file.path(dirname(path), sub("^predictions_(.*)\\.csv$", sprintf("%s_\\1.%s", name, ext), basename(path)))
+}
+
+.private_path <- function(path, name, ext) .out_path(path, paste0("PRIVATE_", name), ext)
+
+# TRUE for training rows: per label, the first email plus a random share of the others, so that
+# round(share * n) of its n emails (at least 1) train. Call after set.seed() to repeat a split.
+split_train_test <- function(lab, share = TRAIN_SHARE) {
+	train <- logical(length(lab))
+	for (idx in split(seq_along(lab), factor(lab, levels = unique(lab)))) {
+		k <- floor(share * length(idx) + 0.5)
+		rest <- idx[-1L]
+		train[c(idx[1L], rest[sample.int(length(rest), k - 1L)])] <- TRUE
+	}
+	train
 }
 
 .save_rds <- function(x, path) {
@@ -100,27 +125,59 @@ load_emails <- function(mboxes) {
 	.write_csv(csv, names(out), cols)
 }
 
-# Write predictions for the unlabelled emails to `path`. Returns c(trained on, predicted).
-predict_to_csv <- function(emails, path) {
+.pct <- function(n, total) sprintf("%.2f%%", 100 * n / total)
+
+# Leave out emails without a user label, split the rest, train, and write the test predictions
+# to `path`. Returns c(trained on, tested).
+predict_to_csv <- function(emails, path, seed = DEFAULT_SEED) {
 	lab <- vapply(emails$labels, primary_label, "")
-	labelled <- emails[nzchar(lab), , drop = FALSE]
-	todo <- emails[!nzchar(lab), , drop = FALSE]
-	if (!nrow(labelled)) stop(emailclf_error("no labelled emails to train on", "emailclf_value_error"))
-	m <- classifier_fit(labelled)
+	keep <- nzchar(lab)
+	excluded <- emails[!keep, , drop = FALSE]
+	ex_path <- .out_path(path, "excluded", "csv")
+	guard_note_write(ex_path)
+	.write_csv(ex_path, c("account", "msg_id"), list(excluded$account, excluded$msg_id))
+	emails <- emails[keep, , drop = FALSE]
+	lab <- lab[keep]
+	if (!nrow(emails)) stop(emailclf_error("no labelled emails to train on", "emailclf_value_error"))
+	set.seed(seed)
+	is_train <- split_train_test(lab)
+	train <- emails[is_train, , drop = FALSE]
+	test <- emails[!is_train, , drop = FALSE]
+	n_test_labels <- length(unique(lab[!is_train]))
+	split_path <- .out_path(path, "split", "json")
+	guard_note_write(split_path)
+	writeLines(jsonlite::toJSON(list(
+		seed = seed, train_share = TRAIN_SHARE, rng_kind = RNGkind(), r_version = R.version.string,
+		emails_in = length(keep), excluded = nrow(excluded), used = nrow(emails), train = nrow(train), test = nrow(test),
+		labels = length(unique(lab)), labels_in_test = n_test_labels
+	), auto_unbox = TRUE, pretty = 2), split_path)
+	log_info(sprintf(
+		"Left out %d of %d emails without a user label (listed in %s)", nrow(excluded), length(keep), basename(ex_path)
+	))
+	log_info(sprintf(
+		"%s used for training. %s used for testing (%d and %d of %d emails; seed %d)",
+		.pct(nrow(train), nrow(emails)), .pct(nrow(test), nrow(emails)), nrow(train), nrow(test), nrow(emails), seed
+	))
+	log_info(sprintf("%d of %d labels have test emails", n_test_labels, length(unique(lab))))
+	m <- classifier_fit(train)
 	.save_rds(m, .private_path(path, "model", "rds"))
-	p <- classifier_predict(m, todo)
+	p <- classifier_predict(m, test)
 	.save_rds(p, .private_path(path, "p", "rds"))
 	guard_note_write(path)
 	.write_csv(
 		path, c("account", "msg_id", "predicted_label", "confidence", "source", "new_sub_label"),
-		list(todo$account, todo$msg_id, p$label, sprintf("%.3f", p$confidence), p$source, ifelse(p$new_sub, "True", "False"))
+		list(test$account, test$msg_id, p$label, sprintf("%.3f", p$confidence), p$source, ifelse(p$new_sub, "True", "False"))
 	)
-	.save_with_predictions(todo, p, path, "todo")
-	p_l <- classifier_predict(m, labelled)
-	.save_with_predictions(labelled, p_l, path, "labelled")
-	same <- sum(p_l$label == lab[nzchar(lab)])
-	log_info(sprintf("Model recreates %d of %d training labels (%.1f%%)", same, nrow(labelled), 100 * same / nrow(labelled)))
-	c(nrow(labelled), nrow(todo))
+	.save_with_predictions(test, p, path, "todo")
+	# Every training email has a label, so m$vec$x holds their rows in this order: no second split.
+	p_t <- classifier_predict(m, train, x = m$vec$x)
+	.save_with_predictions(train, p_t, path, "labelled")
+	for (s in list(list("training", p_t, lab[is_train]), list("test", p, lab[!is_train]))) {
+		same <- sum(s[[2L]]$label == s[[3L]])
+		n <- length(s[[3L]])
+		log_info(sprintf("Exact label on %s emails: %d of %d (%s)", s[[1L]], same, n, .pct(same, max(1L, n))))
+	}
+	c(nrow(train), nrow(test))
 }
 
 .pid_alive <- function(pid) {
@@ -170,7 +227,7 @@ lock_release <- function(lock) {
 	guard_note_delete(lock)
 }
 
-.run <- function(mboxes, out, path) {
+.run <- function(mboxes, out, path, seed = DEFAULT_SEED) {
 	dir.create(out, recursive = TRUE, showWarnings = FALSE)
 	lock <- .lock_path(out)
 	if (!lock_acquire(lock)) {
@@ -180,8 +237,8 @@ lock_release <- function(lock) {
 	on.exit(lock_release(lock))
 	tryCatch(
 		{
-			n <- predict_to_csv(load_emails(mboxes), path)
-			cat(sprintf("Trained on %d, predicted %d unlabelled emails -> %s\n", n[1L], n[2L], .show_path(path)))
+			n <- predict_to_csv(load_emails(mboxes), path, seed)
+			cat(sprintf("Trained on %d, predicted %d test emails -> %s\n", n[1L], n[2L], .show_path(path)))
 			0L
 		},
 		emailclf_value_error = function(e) {
@@ -191,15 +248,16 @@ lock_release <- function(lock) {
 	)
 }
 
-USAGE <- "usage: emailclf [-h] [--out-dir OUT_DIR] input"
+USAGE <- "usage: emailclf [-h] [--out-dir OUT_DIR] [--seed SEED] input"
 
 .parse_args <- function(argv) {
-	out <- list(input = NA_character_, out_dir = "output")
+	out <- list(input = NA_character_, out_dir = "output", seed = DEFAULT_SEED)
 	i <- 1L
 	while (i <= length(argv)) {
 		a <- argv[i]
 		if (a %in% c("-h", "--help")) {
-			cat(USAGE, "\n\nTrain the email classifier on labelled mail and predict labels for the rest.\n", sep = "")
+			cat(USAGE, "\n\nLeave out mail without a user label, split the rest per label (75% training),\n",
+				"train, and predict the test emails.\n", sep = "")
 			return(list(exit = 0L))
 		} else if (a == "--out-dir") {
 			if (i == length(argv)) {
@@ -209,6 +267,14 @@ USAGE <- "usage: emailclf [-h] [--out-dir OUT_DIR] input"
 			i <- i + 1L
 		} else if (startsWith(a, "--out-dir=")) {
 			out$out_dir <- sub("^--out-dir=", "", a)
+		} else if (a == "--seed" || startsWith(a, "--seed=")) {
+			v <- if (a == "--seed") argv[i + 1L] else sub("^--seed=", "", a)
+			if (a == "--seed") i <- i + 1L
+			seed <- suppressWarnings(as.integer(v))
+			if (is.na(v) || !grepl("^[0-9]+$", v) || is.na(seed)) {
+				return(list(error = "argument --seed: expected a whole number from 0 to 2147483647"))
+			}
+			out$seed <- seed
 		} else if (startsWith(a, "-") && nchar(a) > 1L) {
 			return(list(error = paste("unrecognized arguments:", a)))
 		} else if (is.na(out$input)) {
@@ -244,15 +310,17 @@ main <- function(argv = commandArgs(TRUE)) {
 		{
 			mboxes <- input_files(args$input)
 			guard_add_inputs(mboxes)
-			code <- .run(mboxes, out, file.path(out, sprintf("predictions_%s.csv", stamp)))
+			code <- .run(mboxes, out, file.path(out, sprintf("predictions_%s.csv", stamp)), args$seed)
 			guard_exit()
 		},
 		emailclf_input_error = function(e) {
 			guard_exit()
 			structure(list(), usage = conditionMessage(e))
 		},
+		# An unexpected error (e.g. out of memory) still records the safety check before stopping.
 		error = function(e) {
-			guard_exit()
+			g <- guard_exit()
+			if (!is.null(g) && dir.exists(out)) guard_write_manifest(g, file.path(out, sprintf("io_manifest_%s.json", stamp)))
 			stop(e)
 		}
 	)
