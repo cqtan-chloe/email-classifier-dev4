@@ -2,8 +2,15 @@
 # NOTE: R port of emailclf/__main__.py. Usage: Rscript R/main.R INPUT [--out-dir DIR]
 #       Model output only: trains on the labelled emails of the input and writes the
 #       predictions for the unlabelled ones to predictions_<dt>.csv. No evaluation.
-# WARNING: The CSV holds account, Message-ID and prediction only; never write senders,
-#          subjects or snippets to disk (the mail is private).
+# WARNING: predictions_<dt>.csv holds account, Message-ID and prediction only. The PRIVATE_*
+#          files beside it hold the full emails (senders, subjects, snippets) and the model
+#          (its vocabulary and rules hold addresses): owner only, never commit or share them.
+# NOTE: PRIVATE_model_<dt>.rds is classifier_fit()'s list (`m`), PRIVATE_p_<dt>.rds is
+#       classifier_predict()'s data.frame for the unlabelled emails (`p`). PRIVATE_todo_* and
+#       PRIVATE_labelled_* (.rds and .csv) are the emails with their predictions appended; the
+#       labelled set is predicted by the model trained on it, to see if it recreates the labels.
+# GOTCHA: In the .csv copies the labels list column is one field in X-Gmail-Labels form
+#         (labels joined with ",", each quoted when needed); parse_gmail_labels() reads it back.
 # NOTE: A lock beside the output folder (<out-dir>.lock, a directory holding the owner's PID)
 #       stops two runs writing there at once. dir.create() is atomic, so only one run wins;
 #       a lock whose PID is no longer running is left over from a crash and is removed.
@@ -57,19 +64,51 @@ load_emails <- function(mboxes) {
 	writeBin(charToRaw(enc2utf8(text)), con)
 }
 
+# File beside `path` (predictions_<dt>.csv) with the same <dt>: PRIVATE_<name>_<dt>.<ext>.
+.private_path <- function(path, name, ext) {
+	file.path(dirname(path), sub("^predictions_(.*)\\.csv$", sprintf("PRIVATE_%s_\\1.%s", name, ext), basename(path)))
+}
+
+.save_rds <- function(x, path) {
+	guard_note_write(path)
+	saveRDS(x, path)
+}
+
+# Emails with their predictions appended, saved whole (.rds) and as CSV.
+.save_with_predictions <- function(emails, p, path, name) {
+	out <- emails
+	out$predicted_label <- p$label
+	out$confidence <- sprintf("%.3f", p$confidence)
+	out$source <- p$source
+	# Not ifelse(): with no rows it returns logical(0), and the column would not be character.
+	out$new_sub_label <- c("False", "True")[p$new_sub + 1L]
+	.save_rds(out, .private_path(path, name, "rds"))
+	csv <- .private_path(path, name, "csv")
+	guard_note_write(csv)
+	cols <- lapply(out, function(col) if (is.list(col)) vapply(col, function(l) paste(.csv_field(l), collapse = ","), "") else col)
+	.write_csv(csv, names(out), cols)
+}
+
 # Write predictions for the unlabelled emails to `path`. Returns c(trained on, predicted).
 predict_to_csv <- function(emails, path) {
 	lab <- vapply(emails$labels, primary_label, "")
 	labelled <- emails[nzchar(lab), , drop = FALSE]
 	todo <- emails[!nzchar(lab), , drop = FALSE]
 	if (!nrow(labelled)) stop(emailclf_error("no labelled emails to train on", "emailclf_value_error"))
-	model <- classifier_fit(labelled)
-	p <- classifier_predict(model, todo)
+	m <- classifier_fit(labelled)
+	.save_rds(m, .private_path(path, "model", "rds"))
+	p <- classifier_predict(m, todo)
+	.save_rds(p, .private_path(path, "p", "rds"))
 	guard_note_write(path)
 	.write_csv(
 		path, c("account", "msg_id", "predicted_label", "confidence", "source", "new_sub_label"),
 		list(todo$account, todo$msg_id, p$label, sprintf("%.3f", p$confidence), p$source, ifelse(p$new_sub, "True", "False"))
 	)
+	.save_with_predictions(todo, p, path, "todo")
+	p_l <- classifier_predict(m, labelled)
+	.save_with_predictions(labelled, p_l, path, "labelled")
+	same <- sum(p_l$label == lab[nzchar(lab)])
+	log_info(sprintf("Model recreates %d of %d training labels (%.1f%%)", same, nrow(labelled), 100 * same / nrow(labelled)))
 	c(nrow(labelled), nrow(todo))
 }
 
