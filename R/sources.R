@@ -377,12 +377,13 @@ input_files <- function(path) {
 	c(fields, paste(cur, collapse = ""))
 }
 
-parse_gmail_labels <- function(value) {
+# User labels only; with system = TRUE, Gmail's own labels (Inbox, Bin, Category ...) are kept too.
+parse_gmail_labels <- function(value, system = FALSE) {
 	if (is.na(value) || !nzchar(value)) {
 		return(character())
 	}
 	x <- .py_strip(.csv_row(.decode(value)))
-	x[nzchar(x) & !.is_system_label(x)]
+	x[nzchar(x) & (system | !.is_system_label(x))]
 }
 
 # ---------------- MIME ----------------
@@ -602,6 +603,7 @@ parse_gmail_labels <- function(value) {
 				snippet = .collapse(body),
 				list_id = .decode(vals[["list-id"]]),
 				labels = list(parse_gmail_labels(vals[["x-gmail-labels"]])),
+				all_labels = list(parse_gmail_labels(vals[["x-gmail-labels"]], system = TRUE)),
 				date = .decode(vals[["date"]])
 			))
 		},

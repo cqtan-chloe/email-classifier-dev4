@@ -9,8 +9,12 @@
 #       classifier_predict()'s data.frame for the unlabelled emails (`p`). PRIVATE_todo_* and
 #       PRIVATE_labelled_* (.rds and .csv) are the emails with their predictions appended; the
 #       labelled set is predicted by the model trained on it, to see if it recreates the labels.
-# GOTCHA: In the .csv copies the labels list column is one field in X-Gmail-Labels form
+# GOTCHA: In the .csv copies the labels list columns are one field each in X-Gmail-Labels form
 #         (labels joined with ",", each quoted when needed); parse_gmail_labels() reads it back.
+# NOTE: isExactly: predicted_label is the email's primary user label (what the model was trained
+#       to give). isIn: it is one of the user labels. completelyWrong: its top-level label is the
+#       top level of none of them. Unlabelled emails have no user labels, so there all three
+#       just say "no answer to compare with" (False, False, True).
 # NOTE: A lock beside the output folder (<out-dir>.lock, a directory holding the owner's PID)
 #       stops two runs writing there at once. dir.create() is atomic, so only one run wins;
 #       a lock whose PID is no longer running is left over from a crash and is removed.
@@ -74,14 +78,21 @@ load_emails <- function(mboxes) {
 	saveRDS(x, path)
 }
 
+# Not ifelse(): with no rows it returns logical(0), and the column would not be character.
+.true_false <- function(x) c("False", "True")[x + 1L]
+
 # Emails with their predictions appended, saved whole (.rds) and as CSV.
 .save_with_predictions <- function(emails, p, path, name) {
 	out <- emails
 	out$predicted_label <- p$label
 	out$confidence <- sprintf("%.3f", p$confidence)
 	out$source <- p$source
-	# Not ifelse(): with no rows it returns logical(0), and the column would not be character.
-	out$new_sub_label <- c("False", "True")[p$new_sub + 1L]
+	out$new_sub_label <- .true_false(p$new_sub)
+	clean <- lapply(emails$labels, clean_labels)
+	i <- seq_along(clean)
+	out$isExactly <- .true_false(p$label == vapply(emails$labels, primary_label, "") & lengths(clean) > 0L)
+	out$isIn <- .true_false(vapply(i, function(k) p$label[k] %in% clean[[k]], TRUE))
+	out$completelyWrong <- .true_false(vapply(i, function(k) !(split_label(p$label[k])$top %in% split_label(clean[[k]])$top), TRUE))
 	.save_rds(out, .private_path(path, name, "rds"))
 	csv <- .private_path(path, name, "csv")
 	guard_note_write(csv)

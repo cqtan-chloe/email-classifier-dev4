@@ -1,6 +1,8 @@
 # ==== MAINTENANCE NOTES - DO NOT DELETE ====
-# NOTE: R port of emailclf/records.py. Emails are a data.frame (one row per email) with a
-#       list column `labels`; address, display_name and domain are added by email_fields().
+# NOTE: R port of emailclf/records.py. Emails are a data.frame (one row per email) with list
+#       columns `labels` (user labels: what the model learns) and `all_labels` (every Gmail label,
+#       system ones such as Inbox, Bin and Category included; R only, for inspection);
+#       address, display_name and domain are added by email_fields().
 # NOTE: Email holds only what classification needs (headers + short snippet).
 #       Never add full bodies: the privacy rule is that email text stays in memory.
 # GOTCHA: Gmail ignores dots in addresses; sender keys are lower-cased but dots kept,
@@ -18,7 +20,7 @@
 SEP <- "/"
 
 new_emails <- function(account = character(), msg_id = character(), sender = character(), subject = character(),
-	snippet = character(), list_id = character(), labels = list(), date = character()) {
+	snippet = character(), list_id = character(), labels = list(), date = character(), all_labels = list()) {
 	n <- length(account)
 	fill <- function(x) if (length(x) == n) x else rep_len(if (length(x)) x else "", n)
 	df <- data.frame(
@@ -26,6 +28,7 @@ new_emails <- function(account = character(), msg_id = character(), sender = cha
 		snippet = fill(snippet), list_id = fill(list_id), date = fill(date), stringsAsFactors = FALSE
 	)
 	df$labels <- if (length(labels) == n) labels else rep(list(character()), n)
+	df$all_labels <- if (length(all_labels) == n) all_labels else df$labels
 	df
 }
 
