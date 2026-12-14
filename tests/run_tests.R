@@ -149,7 +149,13 @@ local({
 		tally$filename <- sub(paste0("^", root, "/"), "", normalizePath(tally$filename, winslash = "/"))
 		tally <- tally[order(tally$filename, tally$line), ]
 		per_file <- tapply(tally$value > 0, tally$filename, mean)
-		log_info(sprintf("Coverage: %.1f%% of %d lines", 100 * mean(tally$value > 0), nrow(tally)))
+		pct <- 100 * mean(tally$value > 0)
+		# A filtered run covers only what its tests reach: say so, so it is not read as a drop in coverage.
+		log_info(if (is.null(filter)) {
+			sprintf("Coverage: %.1f%% of %d lines", pct, nrow(tally))
+		} else {
+			sprintf("Coverage of the tests run (%s only): %.1f%% of %d lines; run without --filter for the full figure", filter, pct, nrow(tally))
+		})
 		ranges <- function(x) {
 			starts <- x[c(TRUE, diff(x) > 1L)]
 			ends <- x[c(diff(x) > 1L, TRUE)]
