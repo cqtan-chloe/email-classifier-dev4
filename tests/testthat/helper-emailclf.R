@@ -4,14 +4,14 @@
 # GOTCHA: The code is loaded only if it is not loaded yet: tests/run_tests.R loads it first and
 #         instruments it for coverage, and loading it again here would replace the instrumented
 #         functions with plain ones (coverage 0%).
-# WARNING: Tests use synthetic mail only (tests/synthetic_data.R), never the mail in data\.
+# WARNING: Tests use synthetic mail only (tests/generate_ordinary_cases.R), never the mail in data\.
 # ===========================================
 
 ROOT <- normalizePath(file.path(testthat::test_path(), "..", ".."), winslash = "/")
 if (!exists("main", envir = globalenv(), inherits = FALSE)) {
 	withr::with_options(list(keep.source = TRUE), source(file.path(ROOT, "R", "main.R")))
 }
-source(file.path(ROOT, "tests", "synthetic_data.R"), local = environment())
+source(file.path(ROOT, "tests", "generate_ordinary_cases.R"), local = environment())
 
 # Runs main() and returns its exit code and the lines it wrote to stderr and stdout.
 run_main <- function(...) {

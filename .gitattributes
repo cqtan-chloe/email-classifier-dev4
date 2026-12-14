@@ -1,3 +1,2 @@
 # Sample files are checked byte for byte against the generators: never convert line endings.
 samples/*.mbox -text
-samples/manifest.csv -text

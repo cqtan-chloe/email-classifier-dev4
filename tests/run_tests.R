@@ -12,7 +12,7 @@
 #         environment, where R/main.R loads the classifier, so a global helper would be counted too.
 # GOTCHA: The classifier is loaded with keep.source = TRUE before the tests: covr needs the source
 #         references, and helper-emailclf.R does not load it again (that would undo the instrumenting).
-# WARNING: Tests use synthetic mail only (tests/synthetic_data.R), never the mail in data\.
+# WARNING: Tests use synthetic mail only (tests/generate_ordinary_cases.R), never the mail in data\.
 # ===========================================
 
 local({
