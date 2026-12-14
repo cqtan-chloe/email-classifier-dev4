@@ -180,7 +180,7 @@ classifier_fit <- function(emails) {
 	emails <- email_fields(emails)
 	lab <- vapply(emails$labels, primary_label, "")
 	keep <- nzchar(lab)
-	if (!any(keep)) stop(emailclf_error("No labelled emails to train on", "emailclf_value_error"))
+	if (!any(keep)) stop(new_error("No labelled emails to train on", "emailclf_value_error"))
 	data <- emails[keep, , drop = FALSE]
 	sl <- split_label(lab[keep])
 	tops <- sl$top

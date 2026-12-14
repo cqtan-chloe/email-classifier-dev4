@@ -9,8 +9,10 @@
 # GOTCHA: Messages are written as raw bytes with a fixed From_ line so the output is
 #         byte-for-byte reproducible and edge cases (folded headers) stay exactly as written.
 # GOTCHA: Line ends are CRLF, as Python's mailbox writes them on Windows (os.linesep).
-# NOTE: build() logs a WARNING with the files it wrote (log_simulated in R/main.R).
-# NOTE: Usage: Rscript tests/generate_edge_cases.R [OUT_DIR]   (default: ../out4/<dt>_edge_cases,
+# NOTE: build() logs a WARNING with the files it wrote (log_simulated in R/logger.R).
+# NOTE: --delete-simulated deletes the mailboxes again once written (default FALSE: they are kept),
+#       logging each full path; it refuses to delete the committed mailboxes in samples/.
+# NOTE: Usage: Rscript tests/generate_edge_cases.R [OUT_DIR] [--delete-simulated]   (default: ../out4/<dt>_edge_cases,
 #       outside the repo). To update the committed mailboxes: Rscript tests/generate_edge_cases.R samples
 # NOTE: Run from the command line, it writes its log c_logs_edge_cases_<dt>.txt to ../out4/<dt>_edge_cases,
 #       also when the mailboxes go elsewhere: a log in samples/ would be mixed with the committed files.
@@ -443,22 +445,44 @@ build <- function(out_dir) {
 		writeBin(fc$bytes, path)
 		written <- c(written, path)
 	}
-	log_simulated(written) # nolint: object_usage_linter. Defined in R/main.R, sourced first.
+	log_simulated(written) # nolint: object_usage_linter. Defined in R/logger.R, loaded by R/main.R.
 	written
 }
 
 if (sys.nframe() == 0L) {
-	args <- commandArgs(TRUE)
+	argv <- commandArgs(TRUE)
+	delete_simulated <- "--delete-simulated" %in% argv
+	args <- argv[argv != "--delete-simulated"]
+	if (length(args) > 1L || any(startsWith(args, "--"))) {
+		message("usage: Rscript tests/generate_edge_cases.R [OUT_DIR] [--delete-simulated]")
+		quit(status = 2L)
+	}
 	here <- dirname(normalizePath(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE)[1L])))
 	source(file.path(dirname(here), "R", "main.R"))
 	stamp <- format(Sys.time(), "%Y%m%d_%H%M%S")
 	default_dir <- file.path(dirname(dirname(here)), "out4", paste0(stamp, "_edge_cases"))
 	.log$pending <- character()
 	.step("Session starts")
-	log_info(paste("Run started:", .command_line(args)))
+	log_info(paste("Run started:", .command_line(argv)))
+	out_dir <- normalizePath(if (length(args)) args[1L] else default_dir, winslash = "\\", mustWork = FALSE)
+	if (delete_simulated && identical(out_dir, normalizePath(file.path(dirname(here), "samples"), winslash = "\\", mustWork = FALSE))) {
+		log_info("Refusing --delete-simulated for samples/: those are the committed edge-case mailboxes", "ERROR")
+		.step("Session is completed")
+		quit(status = 2L)
+	}
 	.log_open(file.path(default_dir, sprintf("c_logs_edge_cases_%s.txt", stamp)))
 	.step("Write the edge-case mailboxes")
-	written <- build(if (length(args)) args[1L] else default_dir)
+	written <- normalizePath(build(out_dir), winslash = "\\")
 	log_info(sprintf("Edge-case mailboxes written: %d; log in %s", length(written), .show_path(default_dir)))
+	if (delete_simulated) {
+		.step("Delete the edge-case mailboxes")
+		unlink(written)
+		gone <- !file.exists(written)
+		log_info(sprintf("Simulated mail files deleted: %d of %d", sum(gone), length(written)), "WARNING")
+		if (any(gone)) log_info(paste(c("the files deleted are:", written[gone]), collapse = "\n"), "WARNING")
+		if (!all(gone)) log_info(paste(c("the files still on disk are:", written[!gone]), collapse = "\n"), "WARNING")
+	} else {
+		log_info(paste(c("Simulated mail files kept (run with --delete-simulated to delete them):", written), collapse = "\n"), "WARNING")
+	}
 	.step("Session is completed")
 }

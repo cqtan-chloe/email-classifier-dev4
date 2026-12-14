@@ -36,10 +36,25 @@ local_no_log <- function(frame = parent.frame()) {
 	withr::defer(.log$path <- old, envir = frame)
 }
 
+# Folder for made-up mail. tests/run_tests.R sets the option emailclf.keep_simulated to a folder
+# unless it is run with --delete-simulated: the mail then goes to a new subfolder there and is kept.
+# Without the option (also when testthat is run directly) it is a temporary folder, deleted when
+# the test (or frame) ends.
+local_sim_dir <- function(prefix, frame = parent.frame()) {
+	keep <- getOption("emailclf.keep_simulated")
+	if (is.null(keep)) {
+		return(withr::local_tempdir(prefix, .local_envir = frame))
+	}
+	dir.create(keep, recursive = TRUE, showWarnings = FALSE)
+	d <- tempfile(sub("^c_tmp_", "", prefix), keep)
+	dir.create(d)
+	normalizePath(d, winslash = "\\")
+}
+
 # Writes synthetic mail, one mbox per account (a.mbox, b.mbox), and the .txt list naming them.
 # unlabelled: emails per account written without a user label (they must be left out).
 local_mail <- function(n = 200L, seed = 1L, unlabelled = 0L, frame = parent.frame()) {
-	dir <- withr::local_tempdir("c_tmp_mail_", .local_envir = frame)
+	dir <- local_sim_dir("c_tmp_mail_", frame)
 	em <- generate(n, seed)
 	accounts <- unique(em$account)
 	files <- character()

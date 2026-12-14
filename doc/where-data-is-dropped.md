@@ -8,16 +8,16 @@ In this code, ground-truth labels are lost or set aside in **five places**, plus
 
 ## 1. Unreadable messages are skipped while reading
 
-[sources.R lines 758-788](../R/sources.R#L758-L788), with the explanation in [sources.R lines 15-20](../R/sources.R#L15-L20)
+[read_mailbox.R lines 756-786](../R/read_mailbox.R#L756-L786), with the explanation in [read_mailbox.R lines 15-20](../R/read_mailbox.R#L15-L20)
 
 - If one of the headers that are read (From, Subject, Message-ID, List-Id, Date, X-Gmail-Labels) contains raw non-ASCII bytes, the email is skipped and logged as `AttributeError`. This matches the Python version, so both see the same emails.
 - If an encoded word in those headers can't be decoded, the email is skipped and logged as `HeaderParseError`. The Python version would crash here.
 - The comment admits a cost: *"this drops mail whose labels carry raw non-ASCII text (known issue)"*.
-- The count appears in the run log ("N skipped", [main.R lines 148-158](../R/main.R#L148-L158)).
+- The count appears in the run log ("N skipped", [main.R lines 52-62](../R/main.R#L52-L62)).
 
 ## 2. Gmail's own labels are removed, keeping only yours
 
-[sources.R lines 62-68](../R/sources.R#L62-L68), [sources.R lines 128-131](../R/sources.R#L128-L131), [sources.R lines 499-505](../R/sources.R#L499-L505)
+[read_mailbox.R lines 62-68](../R/read_mailbox.R#L62-L68), [read_mailbox.R lines 126-129](../R/read_mailbox.R#L126-L129), [read_mailbox.R lines 497-503](../R/read_mailbox.R#L497-L503)
 
 - Removed: Inbox, Sent, Important, Unread, Opened, Starred, Archived, Spam, Trash, Bin, Chat, Drafts, and anything starting with "Category ".
 - Every other label counts as yours.
@@ -25,7 +25,7 @@ In this code, ground-truth labels are lost or set aside in **five places**, plus
 
 ## 3. Emails with no label of yours are left out
 
-[sources.R line 759](../R/sources.R#L759), [main.R lines 143-174](../R/main.R#L143-L174), [main.R lines 465-470](../R/main.R#L465-L470)
+[read_mailbox.R line 757](../R/read_mailbox.R#L757), [main.R lines 47-69](../R/main.R#L47-L69), [outputs.R lines 32-40](../R/outputs.R#L32-L40), [main.R lines 159-164](../R/main.R#L159-L164)
 
 - An email left with no labels of yours after step 2 is dropped from the headers alone, before its body is read.
 - Each one is listed in `excluded_<dt>.csv` (account and Message-ID only), and the log says "Left out N of M emails without a user label".
@@ -42,7 +42,7 @@ In this code, ground-truth labels are lost or set aside in **five places**, plus
 
 ## 5. The train/test split sets emails aside; it doesn't drop them
 
-[main.R lines 249-259](../R/main.R#L249-L259)
+[main.R lines 71-81](../R/main.R#L71-L81)
 
 - For each label, the first email always goes to training, plus a random share of the rest, so that about 75% train.
 - Every other email is held back for testing, which is where it gets predicted and scored.

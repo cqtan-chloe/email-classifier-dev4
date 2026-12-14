@@ -1,10 +1,10 @@
 # Edge cases: the mbox inputs in unusual formats written by tests/generate_edge_cases.R, read with
 # read_mbox() as a run reads real mail. Every whole-email edge case lives there; the expected values
-# are below. test-sources.R keeps only quick checks of single functions.
+# are below. test-read_mailbox.R keeps only quick checks of single functions.
 
 edge <- new.env()
 sys.source(file.path(ROOT, "tests", "generate_edge_cases.R"), envir = edge)
-edge_dir <- withr::local_tempdir("c_tmp_edge_", .local_envir = testthat::teardown_env())
+edge_dir <- local_sim_dir("c_tmp_edge_", testthat::teardown_env())
 edge_files <- edge$build(edge_dir)
 
 # Reads every edge-case mailbox as one run would: account = file name without .mbox.

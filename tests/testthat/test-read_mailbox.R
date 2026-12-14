@@ -1,4 +1,4 @@
-# Quick checks of single functions of R/sources.R on small inputs. Whole emails in unusual formats
+# Quick checks of single functions of R/read_mailbox.R on small inputs. Whole emails in unusual formats
 # are edge cases: they live in tests/generate_edge_cases.R and are checked in test-edge-cases.R.
 
 input_error <- function(expr) testthat::expect_error(expr, class = "emailclf_input_error")

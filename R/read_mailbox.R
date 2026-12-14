@@ -69,8 +69,6 @@ MBOX_CATEGORY_PREFIX <- "category "
 # Headers read for an Email; raw non-ASCII bytes in any of them skip the message (see GOTCHA).
 EMAIL_HEADERS <- c("message-id", "from", "subject", "list-id", "x-gmail-labels", "date")
 
-emailclf_error <- function(msg, class) structure(class = c(class, "error", "condition"), list(message = msg, call = NULL))
-
 .file_suffix <- function(p) {
 	b <- basename(p)
 	i <- regexpr("\\.[^.]*$", b)
@@ -84,7 +82,7 @@ emailclf_error <- function(msg, class) structure(class = c(class, "error", "cond
 }
 
 .listed_files <- function(path) {
-	if (!file.exists(path) || dir.exists(path)) stop(emailclf_error(sprintf("input list not found: %s", path), "emailclf_input_error"))
+	if (!file.exists(path) || dir.exists(path)) stop(new_error(sprintf("input list not found: %s", path), "emailclf_input_error"))
 	lines <- readLines(path, encoding = "UTF-8", warn = FALSE)
 	if (length(lines)) lines[1L] <- sub("^﻿", "", lines[1L])
 	entries <- trimws(gsub("^\"|\"$", "", trimws(lines)))
@@ -105,23 +103,23 @@ input_files <- function(path) {
 		files <- .listed_files(path)
 	} else {
 		msg <- sprintf("input must be a %s file or a %s list of %s files: %s", MBOX_SUFFIX, LIST_SUFFIX, MBOX_SUFFIX, path)
-		stop(emailclf_error(msg, "emailclf_input_error"))
+		stop(new_error(msg, "emailclf_input_error"))
 	}
 	seen <- character()
 	accounts <- character()
 	for (f in files) {
 		full <- .resolve(f)
 		if (full %in% seen) next
-		if (.file_suffix(full) != MBOX_SUFFIX) stop(emailclf_error(sprintf("not a %s file: %s", MBOX_SUFFIX, f), "emailclf_input_error"))
-		if (!file.exists(full) || dir.exists(full)) stop(emailclf_error(sprintf("input file not found: %s", f), "emailclf_input_error"))
+		if (.file_suffix(full) != MBOX_SUFFIX) stop(new_error(sprintf("not a %s file: %s", MBOX_SUFFIX, f), "emailclf_input_error"))
+		if (!file.exists(full) || dir.exists(full)) stop(new_error(sprintf("input file not found: %s", f), "emailclf_input_error"))
 		stem <- .file_stem(full)
 		if (stem %in% names(accounts)) {
-			stop(emailclf_error(sprintf("two inputs share the account name '%s': %s and %s", stem, accounts[[stem]], full), "emailclf_input_error"))
+			stop(new_error(sprintf("two inputs share the account name '%s': %s and %s", stem, accounts[[stem]], full), "emailclf_input_error"))
 		}
 		seen <- c(seen, full)
 		accounts[stem] <- full
 	}
-	if (!length(seen)) stop(emailclf_error(sprintf("no input files listed in %s", path), "emailclf_input_error"))
+	if (!length(seen)) stop(new_error(sprintf("no input files listed in %s", path), "emailclf_input_error"))
 	seen
 }
 
@@ -300,7 +298,7 @@ input_files <- function(path) {
 			pad <- nchar(t) %% 4L
 			if (pad) t <- paste0(t, substr("===", 1L, 4L - pad))
 			b <- .b64_decode(t)
-			if (is.null(b)) stop(emailclf_error("Base64 decoding error", "emailclf_header_error"))
+			if (is.null(b)) stop(new_error("Base64 decoding error", "emailclf_header_error"))
 		}
 		last <- length(chunks)
 		if (last && identical(chunks[[last]]$cs, w$cs)) {

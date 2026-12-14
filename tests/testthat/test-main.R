@@ -99,16 +99,6 @@ test_that("a run exits 3 while another run holds the lock", {
 	expect_true(dir.exists(lock))
 })
 
-test_that("a stale lock of a dead process is taken over", {
-	dir <- withr::local_tempdir("c_tmp_out_")
-	lock <- .lock_path(file.path(dir, "o"))
-	dir.create(lock)
-	writeLines("999999999", file.path(lock, "pid"))
-	expect_true(lock_acquire(lock, timeout = 0))
-	lock_release(lock)
-	expect_false(dir.exists(lock))
-})
-
 test_that("mail that changed during the run fails the safety check with exit 4", {
 	hashes <- .input_hashes
 	local_global(".input_hashes", function(input) {
@@ -153,42 +143,6 @@ test_that(".parse_args reads every option form", {
 	expect_equal(.parse_args(c("-", "--out-dir", "x"))$input, "-")
 })
 
-test_that(".emit stamps every line of a message with the time and a padded level", {
-	lines <- utils::capture.output(log_info("first\nsecond\n\n", "WARNING"), type = "message")
-	expect_length(lines, 2L)
-	expect_true(all(grepl(LOG_LINE_PATTERN, lines)))
-	expect_equal(substring(lines, 21L), c("WARNING first", "WARNING second"))
-	expect_equal(substring(utils::capture.output(log_info(""), type = "message"), 21L), "INFO    ")
-	expect_equal(substring(utils::capture.output(log_info("100% %s"), type = "message"), 21L), "INFO    100% %s")
-})
-
-test_that("both mail generators log a WARNING naming every file they write", {
-	dir <- withr::local_tempdir("c_tmp_sim_")
-	f <- file.path(dir, "one.mbox")
-	lines <- utils::capture.output(write_mbox(f, generate(2L, 1L)), type = "message")
-	expect_equal(substring(lines, 21L), c(
-		"WARNING fake data is being simulated", "WARNING the files generated is:", paste("WARNING", .show_path(f))
-	))
-	gen <- new.env()
-	sys.source(file.path(ROOT, "tests", "generate_edge_cases.R"), envir = gen)
-	written <- NULL
-	lines <- utils::capture.output(written <- gen$build(dir), type = "message")
-	expect_equal(substring(lines, 21L), c(
-		"WARNING fake data is being simulated", "WARNING the files generated is:", paste("WARNING", .show_path(written))
-	))
-})
-
-test_that("main() run inside an open log restores that log when it ends", {
-	outer <- withr::local_tempfile(pattern = "c_tmp_outer_", fileext = ".txt")
-	file.create(outer)
-	old <- .log$path
-	.log$path <- outer
-	withr::defer(.log$path <- old)
-	utils::capture.output(utils::capture.output(main("--help")), type = "message") # help text and return value kept off screen
-	expect_equal(.log$path, outer)
-	expect_equal(length(readLines(outer)), 0L)
-})
-
 test_that("split_train_test keeps 75% of each label in training, at least one", {
 	withr::local_seed(1L)
 	lab <- c(rep("a", 4L), "b", "c", "c")
@@ -196,79 +150,4 @@ test_that("split_train_test keeps 75% of each label in training, at least one", 
 	expect_equal(as.vector(tapply(s, lab, sum)), c(3L, 1L, 2L))
 	withr::local_seed(1L)
 	expect_equal(split_train_test(lab), s)
-})
-
-test_that(".shorten_bodies cuts by sender domain", {
-	e <- new_emails(
-		account = rep("a", 4L),
-		sender = c("Grab <no-reply@grab.com>", "DBS <x@dbs.com.sg>", "Other <o@other.org>", "Sub <s@mail.grab.com>"),
-		body = c("Your ride is done. Thanks for riding.", "dbs body kept in full", strrep("x", 150L), "No full stop here")
-	)
-	expect_equal(.shorten_bodies(e), c("Your ride is done.", "dbs body kept in full", strrep("x", OTHER_BODY_CHARS), "No full stop here"))
-})
-
-test_that(".check_bodies lists empty, HTML and short bodies of automated mail only", {
-	dir <- withr::local_tempdir("c_tmp_chk_")
-	e <- new_emails(
-		account = rep("a", 5L), msg_id = as.character(1:5), sender = "S <s@shop.example>",
-		body = c("", "<p>left over</p>", "too short", "A body that is long enough to pass the check.", ""),
-		automated = c(TRUE, TRUE, TRUE, TRUE, FALSE)
-	)
-	e$sender[5L] <- "P <p@person.example>"
-	n <- NULL
-	local_no_log()
-	lines <- utils::capture.output(n <- .check_bodies(e, file.path(dir, "predictions_x.csv")), type = "message")
-	expect_equal(n, 2L)
-	chk <- utils::read.csv(file.path(dir, "body_check_x.csv"))
-	expect_equal(chk$problem, c("empty body", "html left", "short body"))
-	expect_equal(sum(grepl("ERROR   Parsing check", lines, fixed = TRUE)), 2L)
-	expect_equal(sum(grepl("WARNING Parsing check", lines, fixed = TRUE)), 1L)
-})
-
-test_that(".write_csv quotes fields so every row keeps its columns", {
-	dir <- withr::local_tempdir("c_tmp_csv_")
-	f <- file.path(dir, "t.csv")
-	vals <- c("plain", "with, comma", "with \"quote\"", "back\\slash")
-	expect_equal(.write_csv(f, c("id", "text"), list(as.character(seq_along(vals)), vals)), 0L)
-	back <- utils::read.csv(f, stringsAsFactors = FALSE)
-	expect_equal(back$text, sub("\\", "|", vals, fixed = TRUE))
-	writeLines(c("a,b", "1,2,3"), f)
-	n <- NULL
-	local_no_log()
-	lines <- utils::capture.output(n <- .check_csv_columns(f, 2L), type = "message")
-	expect_equal(n, 1L)
-	expect_match(lines, "CSV check: 1 of 2 rows")
-})
-
-test_that(".write_csv accepts a quoted field that holds a line break", {
-	f <- file.path(withr::local_tempdir("c_tmp_csv_"), "t.csv")
-	n <- NULL
-	utils::capture.output(n <- .write_csv(f, c("id", "text"), list("1", "two\nlines")), type = "message")
-	expect_equal(utils::read.csv(f)$text, "two\nlines")
-	expect_equal(n, 0L)
-})
-
-test_that(".check_csv_columns counts rows by quotes, not by lines", {
-	f <- file.path(withr::local_tempdir("c_tmp_csv_"), "t.csv")
-	bad_rows <- function(text) {
-		writeBin(charToRaw(text), f)
-		n <- NULL
-		local_no_log()
-		utils::capture.output(n <- .check_csv_columns(f, 2L), type = "message")
-		n
-	}
-	expect_equal(bad_rows("a,b\r\n1,\"x\ny\nz\"\r\n2,3\r\n"), 0L)
-	expect_equal(bad_rows("a,b\r\n1,\"say \"\"hi, there\"\"\"\r\n"), 0L)
-	expect_equal(bad_rows("a,b\r\n1,\"a,b\"\r\n2,3"), 0L)
-	expect_equal(bad_rows("a,b\n1,2\n"), 0L)
-	expect_equal(bad_rows("a,b\r\n1,\"x\ny\",9\r\n2,3\r\n"), 1L)
-	expect_equal(bad_rows("a,b\r\n1,\"unclosed\r\n2,3\r\n"), 1L)
-	expect_equal(bad_rows("a,b\r\n\r\n1,2\r\n"), 1L)
-	expect_equal(bad_rows("a,b\r\n1\r\n2,3,4\r\n"), 2L)
-	expect_equal(bad_rows(""), 0L)
-})
-
-test_that(".command_line quotes parts with spaces, quotes or nothing", {
-	cl <- .command_line(c("in put.txt", "say \"hi\"", "", "plain"))
-	expect_match(cl, " \"in put.txt\" \"say \\\\\"hi\\\\\"\" \"\" plain$")
 })

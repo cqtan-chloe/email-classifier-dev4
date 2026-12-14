@@ -4,25 +4,30 @@
 
 ### Coverage
 
-As of 2026-12-14, the tests run 91.4% of the 1,345 lines in `R/*.R`:
+As of 2026-12-15, the tests run 91.4% of the 1,352 lines in `R/*.R`:
 
 | File | Lines covered |
 |---|---|
+| `R/checks.R` | 100.0% |
 | `R/guard.R` | 100.0% |
-| `R/main.R` | 96.0% |
+| `R/lock.R` | 88.9% |
+| `R/logger.R` | 95.7% |
+| `R/main.R` | 96.2% |
 | `R/model.R` | 93.2% |
+| `R/outputs.R` | 94.4% |
+| `R/read_mailbox.R` | 90.0% |
 | `R/records.R` | 82.1% |
-| `R/sources.R` | 90.0% |
+| `R/session.R` | 98.5% |
 
 Most uncovered lines are rare branches:
 
-- `sources.R`: rarer failure paths, such as a charset the system cannot convert at all
+- `read_mailbox.R`: rarer failure paths, such as a charset the system cannot convert at all
 - `records.R`: unusual address formats
 - `model.R`: a few fallback paths
 
 ### Reporting
 
-"Reporting" means saving each test run's results in files you can read later, instead of only printing them on screen. Each run of `tests/run_tests.R` writes four files to a new folder, `..\out4\<dt>_run-tests\`, all stamped with the run's date and time:
+"Reporting" means saving each test run's results in files you can read later, instead of only printing them on screen. Each run of `tests/run_tests.R` writes five files to a new folder, `..\out4\<dt>_run-tests\`, all stamped with the run's date and time:
 
 | File | For | Contents |
 |---|---|---|
@@ -30,6 +35,41 @@ Most uncovered lines are rare branches:
 | `c_logs_tests_<dt>.txt` | People | The test log, in the same format as the pipeline's run log: every line starts with the date, time and a tag (`STEP`, `INFO`, `WARNING`, `ERROR`). It records the git commit and versions, every test with its result and time, full failure messages, the test counts, coverage per file with the lines no test ran, and PASS or FAIL |
 | `tests_<dt>.xml` | CI tools | Results in the standard JUnit format, which tools like GitHub Actions or Jenkins can display |
 | `coverage_<dt>.csv` | Analysis | How many times each line of `R/*.R` was run (`file, line, hits`) |
+| `io_manifest_<dt>.json` | Checking what the run left behind | The report files written, and every made-up mailbox the tests wrote, each with `"deleted": true` or `false`, plus `simulated_all_deleted` |
+
+#### Keeping or deleting the made-up mail
+
+The tests write made-up mailboxes. The option `--delete-simulated` decides what happens to them:
+
+| | Without `--delete-simulated` (the default) | With `--delete-simulated` |
+|---|---|---|
+| Where the mail goes | `simulated\` inside the run's report folder, one subfolder per mailbox set | Temporary folders |
+| Afterwards | Kept, so you can open it | Deleted after each test |
+| The runner checks | That every file is still there | That every file is gone |
+
+Either way, every file is logged with its full path: once when it is written ("fake data is being simulated") and once in the check after the tests. The manifest records the choice (`delete_simulated`), the folder (`simulated_dir`), and each file with `"deleted": true` or `false`.
+
+By default the log shows:
+
+```
+2026-12-15 06:47:10 STEP    Check that the simulated mail is kept
+2026-12-15 06:47:10 WARNING Simulated mail files kept: 15 of 15, in C:\Users\dev\Documents\360AIO_dec26\out4\<dt>_run-tests\simulated
+2026-12-15 06:47:10 WARNING the files kept are:
+2026-12-15 06:47:10 WARNING C:\Users\dev\Documents\360AIO_dec26\out4\<dt>_run-tests\simulated\edge_...\sample_account_a.mbox
+```
+
+With `--delete-simulated`:
+
+```
+2026-12-15 06:35:54 STEP    Check that the simulated mail is deleted
+2026-12-15 06:35:54 WARNING Simulated mail files deleted: 15 of 15
+2026-12-15 06:35:54 WARNING the files deleted are:
+2026-12-15 06:35:54 WARNING C:\Users\dev\AppData\Local\Temp\...\c_tmp_edge_...\sample_account_a.mbox
+```
+
+These lines are always tagged `WARNING`, as a reminder that the tests used made-up mail. A file that should be gone but isn't is listed under "the files still on disk are:"; one that should be kept but isn't, under "the files missing are:".
+
+Running testthat directly (without `run_tests.R`) always uses temporary folders, which are deleted.
 
 A test log looks like this (shortened):
 
@@ -91,6 +131,12 @@ Run these commands from the `email-classifier-dev4` folder.
 & "C:\Program Files\R\R-4.3.3\bin\Rscript.exe" tests/run_tests.R --out-dir C:\some\folder
 ```
 
+**Delete the made-up mail after the tests** (by default it is kept in the report folder's `simulated\`):
+
+```powershell
+& "C:\Program Files\R\R-4.3.3\bin\Rscript.exe" tests/run_tests.R --delete-simulated
+```
+
 **All tests with plain testthat** (no reports):
 
 ```powershell
@@ -99,18 +145,23 @@ Run these commands from the `email-classifier-dev4` folder.
 
 ## Test files
 
-There are 95 tests with 327 checks, all passing. They run on made-up mail only, never on real mail. The test files are in `tests/testthat/`:
+There are 97 tests with 331 checks, all passing. They run on made-up mail only, never on real mail. The test files are in `tests/testthat/`:
 
 | File | Tests |
 |---|---|
 | <code>test&#8209;records.R</code> | Address parsing, label cleaning, the primary label, label splitting |
-| <code>test&#8209;sources.R</code> | Quick checks of single functions on small inputs: the input-list rules and every input error, Gmail label parsing, encoded headers, HTML and tables to text |
+| <code>test&#8209;read_mailbox.R</code> | Quick checks of single functions on small inputs: the input-list rules and every input error, Gmail label parsing, encoded headers, HTML and tables to text |
 | <code>test&#8209;model.R</code> | TF-IDF, logistic regression probabilities, the classifier's predictions |
 | <code>test&#8209;guard.R</code> | Network blocked and recorded, proxies restored, changed mail detected, reused hashes, the manifest |
 | <code>test&#8209;edge&#8209;cases.R</code> | Whether the code can parse the 53 edge cases (see below), and that the generator reproduces the committed mailboxes |
-| <code>test&#8209;main.R</code> | A full run (outputs, `session_info` written first, time-stamped log, STEP order, excluded mail, split counts); exit codes 2, 3 and 4; errors during a run; argument parsing; body shortening and checks; CSV checks |
+| <code>test&#8209;main.R</code> | A full run (outputs, `session_info` written first, time-stamped log, STEP order, excluded mail, split counts); exit codes 2, 3 and 4; errors during a run; argument parsing; the training/test split |
+| <code>test&#8209;logger.R</code> | Log lines stamped with the time and level; the WARNING lines naming made-up mail; an open log restored after a run |
+| <code>test&#8209;outputs.R</code> | CSV quoting, line breaks inside a field, the column check after each CSV is written |
+| <code>test&#8209;checks.R</code> | Body shortening by sender; the parsing check (empty, HTML or short bodies) |
+| <code>test&#8209;session.R</code> | The command line recorded in `session_info`, quoted so it can be pasted back |
+| <code>test&#8209;lock.R</code> | A lock left by a crashed run is taken over |
 
-`testthat/helper-emailclf.R` loads the code and the ordinary-mail generator for the tests.
+`testthat/helper-shared.R` loads the code and the ordinary-mail generator for the tests. [test-files.md](test-files.md) lists what each test script holds.
 
 ## Testing edge cases: emails in unusual formats
 
@@ -122,7 +173,7 @@ All edge cases live in one place, and each part has one job:
 |---|---|
 | `tests/generate_edge_cases.R` | Generates the mbox inputs with unusual formats: 49 hand-written emails in `samples/sample_account_a.mbox` and `samples/sample_account_b.mbox`, and 4 whole mailbox files in unusual shapes (`samples/sample_file_*.mbox`) |
 | `tests/testthat/test-edge-cases.R` | Checks whether the code can parse these unusual inputs: it reads both mailboxes as a run reads real mail and compares each email with its expected result |
-| `tests/testthat/test-sources.R` | Keeps only quick checks of individual functions (for example, that `.body_text()` turns one piece of HTML into text). It has no whole emails: a new unusual format becomes an edge case instead |
+| `tests/testthat/test-read_mailbox.R` | Keeps only quick checks of individual functions (for example, that `.body_text()` turns one piece of HTML into text). It has no whole emails: a new unusual format becomes an edge case instead |
 
 | Case | Unusual format | Must be read as |
 |---|---|---|
@@ -223,6 +274,12 @@ The same check on screen only, with no files written:
 
 ```powershell
 & "C:\Program Files\R\R-4.3.3\bin\Rscript.exe" tests/generate_edge_cases.R C:\some\folder
+```
+
+**Delete the mbox inputs again once written** (`--delete-simulated`; by default they are kept). The log lists each file deleted, with its full path. It refuses to delete the committed mailboxes in `samples/`:
+
+```powershell
+& "C:\Program Files\R\R-4.3.3\bin\Rscript.exe" tests/generate_edge_cases.R --delete-simulated
 ```
 
 To add a case: write the email in `generate_edge_cases.R`, add its expected result to `EXPECTED` in `test-edge-cases.R` (or to `EXCLUDED` or `SKIPPED`), regenerate the mbox inputs, and run the edge-case tests.
