@@ -46,3 +46,28 @@ X-Gmail-Labels: People/Unknown
 
 A note.
 
+From sample@example.invalid Thu Jan  1 00:00:00 1970
+Message-ID: <c12@sample>
+From: Bakery <orders@bakery.example>
+Subject: Dessert
+X-Gmail-Labels: Food/Bakery
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: base64
+
+Q3LDqG1lIGJyw7tsw6llIGZvciB0d28uCg==
+
+From sample@example.invalid Thu Jan  1 00:00:00 1970
+Message-ID: <c13@sample>
+From: Someone <someone@example.org>
+Subject: No labels
+
+This email was never labelled.
+
+From sample@example.invalid Thu Jan  1 00:00:00 1970
+Message-ID: <c14@sample>
+From: Cafe <cafe@example.com>
+Subject: Menü
+X-Gmail-Labels: Food/Cafe
+
+Today's menu.
+

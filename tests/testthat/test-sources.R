@@ -1,3 +1,6 @@
+# Quick checks of single functions of R/sources.R on small inputs. Whole emails in unusual formats
+# are edge cases: they live in tests/generate_edge_cases.R and are checked in test-edge-cases.R.
+
 input_error <- function(expr) testthat::expect_error(expr, class = "emailclf_input_error")
 
 test_that("input_files reads a .txt list: BOM, quotes, comments, blank lines, relative paths, duplicates", {
@@ -61,40 +64,4 @@ test_that(".body_text turns HTML into text: entities, tables, tags, URL queries"
 	expect_equal(.body_text("a < b and c > d"), "a < b and c > d")
 	expect_equal(.body_text("<div>broken <b>tag</div"), "broken tag")
 	expect_equal(.body_text(""), "")
-})
-
-test_that("read_mbox leaves out mail without a user label before reading its body", {
-	mail <- local_mail(n = 40L, unlabelled = 3L)
-	em <- read_mbox(mail$files[1L], "a")
-	ex <- attr(em, "excluded")
-	expect_length(ex, 3L)
-	expect_true(all(nzchar(vapply(em$labels, primary_label, ""))))
-	expect_true(all(nzchar(em$body)))
-	expect_true(all(em$account == "a"))
-	expect_false(anyDuplicated(em$msg_id) > 0L)
-})
-
-test_that("read_mbox decodes a base64 body with non-ASCII text", {
-	dir <- withr::local_tempdir("c_tmp_mbox_")
-	f <- file.path(dir, "x.mbox")
-	write_mbox(f, new_emails(
-		account = "x", sender = "Cafe <cafe@example.com>", subject = "Menu",
-		body = "Cr\u00e8me br\u00fbl\u00e9e for two.", labels = list("10 food")
-	))
-	em <- read_mbox(f, "x")
-	expect_equal(em$body, "Cr\u00e8me br\u00fbl\u00e9e for two.")
-	expect_equal(em$labels, list("10 food"))
-})
-
-test_that("read_mbox skips a message with raw non-ASCII bytes in a header, as Python does", {
-	dir <- withr::local_tempdir("c_tmp_mbox_")
-	f <- file.path(dir, "x.mbox")
-	write_mbox(f, new_emails(
-		account = c("x", "x"), sender = c("Caf\u00e9 <cafe@example.com>", "Plain <p@example.com>"),
-		subject = c("Men\u00fc", "Hello"), body = "Some body text here.", labels = list("10 food", "10 food")
-	))
-	em <- NULL
-	lines <- utils::capture.output(em <- read_mbox(f, "x"), type = "message")
-	expect_equal(em$subject, "Hello")
-	expect_match(lines, "Skipping unreadable message 0: AttributeError")
 })

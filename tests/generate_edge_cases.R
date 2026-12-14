@@ -1,7 +1,8 @@
 # ==== MAINTENANCE NOTES - DO NOT DELETE ====
 # NOTE: R port of samples/generate_samples.py. Single source of truth for the sample data:
-#       writes sample_account_a.mbox and sample_account_b.mbox. The output is byte-for-byte the
-#       same as the Python generator's.
+#       writes sample_account_a.mbox and sample_account_b.mbox, mbox inputs in unusual formats.
+#       Cases 01-11 come from the Python generator and are written byte-for-byte as it writes
+#       them; cases 12 and later were added in R. tests/testthat/test-edge-cases.R checks them all.
 # WARNING: Made-up data only. Labels and senders are generic (Shopping/StoreA,
 #          Bank/BankX); never copy real labels or senders in here.
 # GOTCHA: Messages are written as raw bytes with a fixed From_ line so the output is
@@ -83,6 +84,54 @@ CASES <- list(
 		"b", "<c11@sample>",
 		"From: Friend <friend@example.net>\nSubject: Coffee\nX-Gmail-Labels: People/Friend\nContent-Type: text/plain; charset=iso-8859-1\n",
 		c(charToRaw("Caf"), as.raw(0xe9), charToRaw(" tomorrow?\n")) # "Cafe" with an acute e, in ISO-8859-1
+	),
+	# 12 (R10): body in base64, with non-ASCII text (UTF-8)
+	.case(
+		"a", "<c12@sample>",
+		paste0(
+			"From: Bakery <orders@bakery.example>\nSubject: Dessert\nX-Gmail-Labels: Food/Bakery\n",
+			"Content-Type: text/plain; charset=utf-8\nContent-Transfer-Encoding: base64\n"
+		),
+		charToRaw("Q3LDqG1lIGJyw7tsw6llIGZvciB0d28uCg==\n") # "Creme brulee for two." with accents
+	),
+	# 13 (R5): no X-Gmail-Labels header at all
+	.case(
+		"a", "<c13@sample>",
+		"From: Someone <someone@example.org>\nSubject: No labels\n",
+		charToRaw("This email was never labelled.\n")
+	),
+	# 14 (R10): raw non-ASCII bytes in a header (not encoded); skipped as unreadable, as Python does
+	.case(
+		"a", "<c14@sample>",
+		"From: Cafe <cafe@example.com>\nSubject: Men\u00fc\nX-Gmail-Labels: Food/Cafe\n",
+		charToRaw("Today's menu.\n")
+	),
+	# 15 (R10): HTML-only body with a table and entities
+	.case(
+		"b", "<c15@sample>",
+		"From: Shop <orders@shop.example>\nSubject: Your order\nX-Gmail-Labels: Shopping/Shop\nContent-Type: text/html; charset=utf-8\n",
+		charToRaw(paste0(
+			"<html><body><p>Hello&nbsp;<b>World</b></p>",
+			"<table><tr><td>A</td><td>B</td></tr><tr><td>C</td><td>D</td></tr></table></body></html>\n"
+		))
+	),
+	# 16 (R10): HTML body with a broken tag
+	.case(
+		"b", "<c16@sample>",
+		"From: Shop <news@shop.example>\nSubject: News\nX-Gmail-Labels: Shopping/Shop\nContent-Type: text/html; charset=utf-8\n",
+		charToRaw("<div>broken <b>tag</div\n")
+	),
+	# 17 (R10): link with a tracking query string
+	.case(
+		"b", "<c17@sample>",
+		"From: Shop <deals@shop.example>\nSubject: Deals\nX-Gmail-Labels: Shopping/Shop\n",
+		charToRaw("See https://x.example/a/b?utm=1&k=2 now\n")
+	),
+	# 18 (R10): subject in quoted-printable ISO-8859-1
+	.case(
+		"b", "<c18@sample>",
+		"From: Friend <friend@example.net>\nSubject: =?iso-8859-1?Q?caf=E9_au_lait?=\nX-Gmail-Labels: People/Friend\n",
+		charToRaw("Shall we?\n")
 	)
 )
 

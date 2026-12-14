@@ -4,8 +4,9 @@
 #         session_info_<dt>.json written first, as in a pipeline run (R/main.R): code, R, libraries,
 #                                packages, command line; input_args are the runner's own; infiles
 #                                are the committed edge-case mailboxes (samples/*.mbox)
-#         c_logs_tests_<dt>.txt  summary first (counts, coverage per file, PASS/FAIL), then details
-#                                (every test, failure messages, uncovered line ranges)
+#         c_logs_tests_<dt>.txt  the test log, in the pipeline's log format ("YYYY-MM-DD HH:MM:SS
+#                                LEVEL message", tags STEP, INFO, WARNING, ERROR): every test, failure
+#                                messages, counts, coverage per file with the lines not run, result
 #         tests_<dt>.xml         JUnit XML, the format CI tools read
 #         coverage_<dt>.csv      hits per line of R/*.R
 #       Usage: Rscript tests/run_tests.R [--out-dir DIR] [--no-coverage]
@@ -53,6 +54,20 @@ local({
 	source(file.path(root, "R", "main.R"))
 	if (coverage) suppressMessages(loadNamespace("covr"))
 
+	# The test log is written by the pipeline's own logger (.step, log_info -> .emit): the same
+	# "YYYY-MM-DD HH:MM:SS LEVEL message" lines and tags as c_logs_run_<dt>.txt. Lines before the
+	# log opens are held, as in main().
+	.log$pending <- character()
+	.step("Session starts")
+	log_info(paste("Run started:", .command_line(argv)))
+	log_info(with(.git_state(root), sprintf(
+		"Code: %s, git %s%s", root, git_commit, if (isTRUE(git_uncommitted_changes)) " + uncommitted changes" else ""
+	)))
+	log_info(sprintf(
+		"R %s, testthat %s%s", getRversion(), utils::packageVersion("testthat"),
+		if (coverage) paste(", covr", utils::packageVersion("covr")) else ""
+	))
+
 	# Written before the tests run, so it is not counted as covered. Reuses the pipeline's record;
 	# its input_args (made for main.R's arguments) are replaced with the runner's own.
 	samples <- list.files(file.path(root, "samples"), "\\.mbox$", full.names = TRUE)
@@ -62,7 +77,17 @@ local({
 		started = format(started, "%Y-%m-%d %H:%M:%S %Z"), working_dir = normalizePath(getwd(), winslash = "/")
 	)
 	.write_record(info, report("session_info", "json"), "Session info")
+	.log_open(report("c_logs_tests", "txt"))
 
+	# quit() does not run on.exit handlers, so every exit goes through here.
+	finish <- function(code, status = sprintf("exit code %d", code)) {
+		log_info(sprintf("Run finished: %s after %.0f s", status, as.numeric(difftime(Sys.time(), started, units = "secs"))))
+		.step("Session is completed")
+		.log$path <- NULL
+		quit(status = code)
+	}
+
+	.step("Run the tests")
 	# covr runs test files, not code: this one runs the whole testthat folder and hands back its results.
 	results_env <- new.env()
 	assign(".c_test_run", results_env, envir = globalenv())
@@ -75,59 +100,63 @@ local({
 		),
 		deparse(file.path(root, "tests", "testthat")), deparse(report("tests", "xml"))
 	), driver)
-	cov <- if (coverage) covr::environment_coverage(globalenv(), test_files = driver) else sys.source(driver, envir = new.env())
-	took <- as.numeric(difftime(Sys.time(), started, units = "secs"))
-	# Cleaned up here, not with on.exit(): quit() below does not run on.exit handlers.
+	# The tests run main(), which opens and closes its own run logs: the test log is set aside meanwhile.
+	test_log <- .log$path
+	.log$path <- NULL
+	cov <- tryCatch(
+		if (coverage) covr::environment_coverage(globalenv(), test_files = driver) else sys.source(driver, envir = new.env()),
+		error = function(e) e
+	)
+	.log$path <- test_log
+	.log$pending <- NULL
 	unlink(driver)
 	rm(".c_test_run", envir = globalenv())
+	if (inherits(cov, "error")) {
+		log_info(paste("Test run stopped:", conditionMessage(cov)), "ERROR")
+		finish(1L, "stopped by an error")
+	}
 
+	.step("Report the test results")
 	res <- results_env$results
 	df <- as.data.frame(res)
 	bad <- df$failed > 0L | df$error
-	problems <- unlist(lapply(res, function(t) {
-		msgs <- vapply(t$results, function(e) if (inherits(e, "expectation_success")) "" else conditionMessage(e), "")
-		msgs <- msgs[nzchar(msgs)]
-		if (length(msgs)) paste0("    ", basename(t$file), ": ", t$test, "\n      ", gsub("\n", "\n      ", msgs))
-	}))
-
-	summary <- c(
-		sprintf("Test run %s (%.0f s)", stamp, took),
-		with(.git_state(root), sprintf(
-			"Code: %s, git %s%s", root, git_commit, if (isTRUE(git_uncommitted_changes)) " + uncommitted changes" else ""
-		)),
-		sprintf("R %s, testthat %s%s", getRversion(), utils::packageVersion("testthat"),
-			if (coverage) paste(", covr", utils::packageVersion("covr")) else ""),
-		"",
-		"SUMMARY",
-		sprintf("  Tests: %d (passed %d, failed %d, skipped %d), expectations: %d",
-			nrow(df), sum(!bad & !df$skipped), sum(bad), sum(df$skipped), sum(df$nb))
-	)
-	details <- c("", "DETAILS", "  Tests")
-	details <- c(details, sprintf("    %-4s %s: %s (%d expectations, %.2f s)",
-		ifelse(bad, "FAIL", ifelse(df$skipped, "SKIP", "PASS")), df$file, df$test, df$nb, df$real))
-	if (length(problems)) details <- c(details, "  Failures", problems)
+	for (k in seq_len(nrow(df))) {
+		t <- res[[k]]
+		level <- if (bad[k]) "ERROR" else if (df$skipped[k] || df$warning[k] > 0L) "WARNING" else "INFO"
+		what <- if (bad[k]) "FAIL" else if (df$skipped[k]) "SKIP" else "PASS"
+		note <- if (df$warning[k] > 0L) sprintf(", warnings: %d", df$warning[k]) else ""
+		log_info(sprintf("%s %s: %s (%d expectations, %.2f s%s)", what, df$file[k], df$test[k], df$nb[k], df$real[k], note), level)
+		for (e in t$results) {
+			if (!inherits(e, "expectation_success")) log_info(paste0("  ", conditionMessage(e)), level)
+		}
+	}
+	log_info(sprintf(
+		"Tests: %d (passed %d, failed %d, skipped %d), expectations: %d",
+		nrow(df), sum(!bad & !df$skipped), sum(bad), sum(df$skipped), sum(df$nb)
+	), if (any(bad)) "ERROR" else "INFO")
 
 	if (coverage) {
+		.step("Report the coverage")
 		tally <- covr::tally_coverage(cov, by = "line")
 		tally$filename <- sub(paste0("^", root, "/"), "", normalizePath(tally$filename, winslash = "/"))
 		tally <- tally[order(tally$filename, tally$line), ]
 		per_file <- tapply(tally$value > 0, tally$filename, mean)
-		summary <- c(summary,
-			sprintf("  Coverage: %.1f%% of %d lines", 100 * mean(tally$value > 0), nrow(tally)),
-			sprintf("    %-12s %5.1f%%", names(per_file), 100 * per_file)
-		)
+		log_info(sprintf("Coverage: %.1f%% of %d lines", 100 * mean(tally$value > 0), nrow(tally)))
 		ranges <- function(x) {
 			starts <- x[c(TRUE, diff(x) > 1L)]
 			ends <- x[c(diff(x) > 1L, TRUE)]
 			paste(ifelse(starts == ends, starts, paste0(starts, "-", ends)), collapse = ", ")
 		}
 		zero <- split(tally$line[tally$value == 0], tally$filename[tally$value == 0])
-		details <- c(details, "  Uncovered lines", sprintf("    %s: %s", names(zero), vapply(zero, ranges, "")))
+		for (f in names(per_file)) {
+			gaps <- if (f %in% names(zero)) paste0("; not run: lines ", ranges(zero[[f]])) else ""
+			log_info(sprintf("Coverage of %s: %.1f%%%s", f, 100 * per_file[[f]], gaps))
+		}
 		hits <- data.frame(file = tally$filename, line = tally$line, hits = tally$value)
 		utils::write.csv(hits, report("coverage", "csv"), row.names = FALSE)
+		log_info(sprintf("Coverage per line saved in %s", basename(report("coverage", "csv"))))
 	}
-	summary <- c(summary, sprintf("  Result: %s", if (any(bad)) "FAIL" else "PASS"))
-	writeLines(c(summary, details), report("c_logs_tests", "txt"))
-	cat(paste0("\n", paste(summary, collapse = "\n"), "\nReports in ", normalizePath(out_dir), "\n"))
-	quit(status = if (any(bad)) 1L else 0L)
+	log_info(sprintf("Test results saved in %s", basename(report("tests", "xml"))))
+	log_info(sprintf("Result: %s; reports in %s", if (any(bad)) "FAIL" else "PASS", normalizePath(out_dir)), if (any(bad)) "ERROR" else "INFO")
+	finish(if (any(bad)) 1L else 0L)
 })

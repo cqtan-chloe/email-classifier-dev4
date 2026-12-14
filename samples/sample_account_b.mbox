@@ -39,3 +39,37 @@ Content-Type: text/plain; charset=iso-8859-1
 
 Café tomorrow?
 
+From sample@example.invalid Thu Jan  1 00:00:00 1970
+Message-ID: <c15@sample>
+From: Shop <orders@shop.example>
+Subject: Your order
+X-Gmail-Labels: Shopping/Shop
+Content-Type: text/html; charset=utf-8
+
+<html><body><p>Hello&nbsp;<b>World</b></p><table><tr><td>A</td><td>B</td></tr><tr><td>C</td><td>D</td></tr></table></body></html>
+
+From sample@example.invalid Thu Jan  1 00:00:00 1970
+Message-ID: <c16@sample>
+From: Shop <news@shop.example>
+Subject: News
+X-Gmail-Labels: Shopping/Shop
+Content-Type: text/html; charset=utf-8
+
+<div>broken <b>tag</div
+
+From sample@example.invalid Thu Jan  1 00:00:00 1970
+Message-ID: <c17@sample>
+From: Shop <deals@shop.example>
+Subject: Deals
+X-Gmail-Labels: Shopping/Shop
+
+See https://x.example/a/b?utm=1&k=2 now
+
+From sample@example.invalid Thu Jan  1 00:00:00 1970
+Message-ID: <c18@sample>
+From: Friend <friend@example.net>
+Subject: =?iso-8859-1?Q?caf=E9_au_lait?=
+X-Gmail-Labels: People/Friend
+
+Shall we?
+

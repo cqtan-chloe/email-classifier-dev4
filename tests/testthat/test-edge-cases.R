@@ -1,5 +1,6 @@
-# Edge cases: the unusual mail formats written by tests/generate_edge_cases.R, read with read_mbox().
-# The expected values below replace the old samples/manifest.csv.
+# Edge cases: the mbox inputs in unusual formats written by tests/generate_edge_cases.R, read with
+# read_mbox() as a run reads real mail. Every whole-email edge case lives there; the expected values
+# are below. test-sources.R keeps only quick checks of single functions.
 
 edge <- new.env()
 sys.source(file.path(ROOT, "tests", "generate_edge_cases.R"), envir = edge)
@@ -7,10 +8,14 @@ edge_dir <- withr::local_tempdir("c_tmp_edge_", .local_envir = testthat::teardow
 edge_files <- edge$build(edge_dir)
 
 # Reads both edge-case mailboxes as one run would: account = file name without .mbox.
+# The log lines are kept: case 14 must be reported as skipped.
 read_edge <- function() {
-	em <- lapply(edge_files, function(f) read_mbox(f, sub("\\.mbox$", "", basename(f))))
+	em <- NULL
+	read <- function(f) read_mbox(f, sub("\\.mbox$", "", basename(f)))
+	lines <- utils::capture.output(em <- lapply(edge_files, read), type = "message")
 	out <- email_fields(do.call(rbind, em))
 	attr(out, "excluded") <- unlist(lapply(em, attr, "excluded"))
+	attr(out, "log") <- lines
 	out
 }
 edge_mail <- read_edge()
@@ -28,9 +33,17 @@ EXPECTED <- list(
 	list("09", "<c09@sample>", "one sender, two sub-labels (first)", labels = "Rides/RideZ Food"),
 	list("10", "<c10@sample>", "one sender, two sub-labels (second)", labels = "Rides/RideZ Car"),
 	list("11", "<c11@sample>", "body in a non-UTF-8 charset (ISO-8859-1)",
-		labels = "People/Friend", address = "friend@example.net", body = "Café tomorrow?"
-	)
+		labels = "People/Friend", address = "friend@example.net", body = "Caf\u00e9 tomorrow?"
+	),
+	list("12", "<c12@sample>", "body in base64, with non-ASCII text", labels = "Food/Bakery", body = "Cr\u00e8me br\u00fbl\u00e9e for two."),
+	list("15", "<c15@sample>", "HTML-only body with a table and entities", labels = "Shopping/Shop", body = "Hello World A B | C D"),
+	list("16", "<c16@sample>", "HTML body with a broken tag", labels = "Shopping/Shop", body = "broken tag"),
+	list("17", "<c17@sample>", "link with a tracking query string", labels = "Shopping/Shop", body = "See https://x.example/a/b now"),
+	list("18", "<c18@sample>", "subject in quoted-printable ISO-8859-1", labels = "People/Friend", subject = "caf\u00e9 au lait")
 )
+# Left out as unlabelled (04, 13) and skipped as unreadable (14): never among the emails read.
+EXCLUDED <- c("<c04@sample>", "<c13@sample>")
+SKIPPED <- "<c14@sample>"
 
 test_that("the generator reproduces the committed sample mailboxes byte for byte", {
 	for (f in edge_files) {
@@ -54,17 +67,21 @@ for (cs in EXPECTED) {
 	})
 }
 
-test_that("edge case 04: Gmail system labels only, so the email is left out as unlabelled", {
-	expect_equal(attr(edge_mail, "excluded"), "<c04@sample>")
-	expect_equal(nrow(by_id("<c04@sample>")), 0L)
+test_that("edge cases 04 and 13: system labels only, or no label header, so left out as unlabelled", {
+	expect_equal(attr(edge_mail, "excluded"), EXCLUDED)
+	expect_false(any(EXCLUDED %in% edge_mail$msg_id))
+})
+
+test_that("edge case 14: raw non-ASCII bytes in a header, so skipped as unreadable as Python does", {
+	expect_false(SKIPPED %in% c(edge_mail$msg_id, attr(edge_mail, "excluded")))
+	expect_equal(sum(grepl("WARNING Skipping unreadable message", attr(edge_mail, "log"), fixed = TRUE)), 1L)
+	expect_match(attr(edge_mail, "log"), "Skipping unreadable message 8: AttributeError", all = FALSE)
 })
 
 test_that("every edge-case email is checked", {
-	expect_setequal(
-		c(edge_mail$msg_id, attr(edge_mail, "excluded")),
-		c(vapply(EXPECTED, `[[`, "", 2L), "<c04@sample>")
-	)
-	expect_equal(as.vector(table(edge_mail$account)), c(5L, 5L))
+	generated <- vapply(edge$CASES, `[[`, "", "msg_id")
+	expect_setequal(generated, c(vapply(EXPECTED, `[[`, "", 2L), EXCLUDED, SKIPPED))
+	expect_equal(as.vector(table(edge_mail$account)), c(6L, 9L))
 })
 
 test_that("a sub-label of one account is only a flagged suggestion in the other account", {
