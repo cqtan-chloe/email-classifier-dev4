@@ -6,6 +6,12 @@
 # NOTE: Parsing check (.check_bodies): an automated email always has text, so an empty body, or
 #       HTML left in a body, means the parser went wrong. Such emails are listed in
 #       body_check_<dt>.csv and logged as ERROR, but the run goes on and writes its outputs.
+# NOTE: Before the split, bodies are cut by sender (.shorten_bodies): Grab first sentence, DBS
+#       whole, others OTHER_BODY_CHARS; the model trains on and the outputs hold the cut bodies.
+# NOTE: isNotExactly_<labelled|todo>_<dt>.csv list the emails whose predicted label is not exact
+#       (IS_NOT_EXACTLY_COLS). They hold senders and subjects: owner only, like PRIVATE_* files.
+# NOTE: Every CSV is checked after writing (.check_csv_columns); a row with the wrong number of
+#       columns is logged as ERROR.
 # NOTE: Sender rules are learned and saved in PRIVATE_model_<dt>.rds (m$rules) on every run, but
 #       applied to predictions only with --use-rules.
 # NOTE: Without --seed the split uses DEFAULT_SEED, so runs are comparable; it is the seed of the
@@ -53,6 +59,16 @@ TRAIN_SHARE <- 0.75
 AUTOMATED_DOMAIN_SHARE <- 0.5
 # An automated body shorter than this is listed (WARNING): it may be a partly parsed body.
 SHORT_BODY_CHARS <- 20L
+# Body kept for training and output, by sender domain (owner's choice): Grab receipts keep their
+# first sentence, DBS receipts the whole body, all other mail its first OTHER_BODY_CHARS characters.
+GRAB_DOMAIN_PATTERN <- "(^|\\.)grab\\.com$"
+DBS_DOMAIN_PATTERN <- "(^|\\.)dbs\\.(com|com\\.sg)$"
+OTHER_BODY_CHARS <- 100L
+# A sentence ends at . ! or ? followed by a space or the end of the text.
+FIRST_SENTENCE_PATTERN <- "^.*?[.!?](?=\\s|$)"
+# Columns of isNotExactly_<labelled|todo>_<dt>.csv: the emails whose predicted label is not exact.
+IS_NOT_EXACTLY_COLS <- c("account", "msg_id", "sender", "subject", "labels", "predicted_label", "confidence")
+IS_NOT_EXACTLY_LABEL_SEP <- " | "
 DEFAULT_SEED <- 1072633227L
 LOCK_POLL <- 0.05
 
@@ -94,13 +110,32 @@ load_emails <- function(mboxes) {
 	x
 }
 
+# GOTCHA: "\\" becomes "|" in every field (owner's choice): Excel and other readers can treat a
+#         backslash before a quote as an escape and shift the columns. The .rds files keep it.
 .write_csv <- function(path, header, cols, bom = FALSE) {
+	cols <- lapply(cols, function(x) gsub("\\", "|", x, fixed = TRUE))
 	rows <- do.call(paste, c(lapply(cols, .csv_field), sep = ","))
 	text <- paste0(paste(c(paste(header, collapse = ","), rows), collapse = "\r\n"), "\r\n")
 	con <- file(path, open = "wb")
 	on.exit(close(con))
 	if (bom) writeBin(as.raw(c(0xef, 0xbb, 0xbf)), con)
 	writeBin(charToRaw(enc2utf8(text)), con)
+	close(con)
+	on.exit()
+	invisible(.check_csv_columns(path, length(header)))
+}
+
+# Logs an ERROR when a row of a written CSV does not have `n` fields; the run continues.
+.check_csv_columns <- function(path, n) {
+	counts <- utils::count.fields(path, sep = ",", quote = "\"", comment.char = "", blank.lines.skip = FALSE)
+	bad <- which(is.na(counts) | counts != n)
+	if (length(bad)) {
+		log_info(sprintf(
+			"CSV check: %d of %d lines of %s do not have %d columns (first: line %d)",
+			length(bad), length(counts), basename(path), n, bad[1L]
+		), "ERROR")
+	}
+	length(bad)
 }
 
 # Text that fits one Excel cell: line breaks become spaces; over EXCEL_CELL_MAX UTF-16 units
@@ -162,6 +197,13 @@ split_train_test <- function(lab, share = TRAIN_SHARE) {
 	guard_note_write(csv)
 	cols <- lapply(out, function(col) if (is.list(col)) vapply(col, function(l) paste(.csv_field(l), collapse = ","), "") else col)
 	.write_csv(csv, names(out), lapply(cols, .excel_text), bom = TRUE)
+	isNotExactly <- out[out$isExactly == "False", IS_NOT_EXACTLY_COLS, drop = FALSE]
+	isNotExactly[] <- lapply(isNotExactly, function(col) {
+		if (is.list(col)) vapply(col, paste, "", collapse = IS_NOT_EXACTLY_LABEL_SEP) else col
+	})
+	isNotExactly_path <- .out_path(path, paste0("isNotExactly_", name), "csv")
+	guard_note_write(isNotExactly_path)
+	.write_csv(isNotExactly_path, names(isNotExactly), lapply(isNotExactly, .excel_text), bom = TRUE)
 }
 
 .pct <- function(n, total) sprintf("%.2f%%", 100 * n / total)
@@ -200,10 +242,24 @@ split_train_test <- function(lab, share = TRAIN_SHARE) {
 	sum(empty | html)
 }
 
+# Bodies cut by sender (see GRAB_DOMAIN_PATTERN); run after .check_bodies, which needs the whole text.
+.shorten_bodies <- function(emails) {
+	dom <- email_fields(emails)$domain
+	body <- emails$body
+	grab <- grepl(GRAB_DOMAIN_PATTERN, dom)
+	dbs <- grepl(DBS_DOMAIN_PATTERN, dom)
+	other <- !grab & !dbs
+	body[other] <- substr(body[other], 1L, OTHER_BODY_CHARS)
+	hit <- regexpr(FIRST_SENTENCE_PATTERN, body[grab], perl = TRUE)
+	body[grab][hit > 0L] <- regmatches(body[grab], hit)
+	body
+}
+
 # Leave out emails without a user label, split the rest, train, and write the test predictions
 # to `path`. Returns c(trained on, tested).
 predict_to_csv <- function(emails, path, seed = DEFAULT_SEED, use_rules = FALSE) {
 	.check_bodies(emails, path)
+	emails$body <- .shorten_bodies(emails)
 	lab <- vapply(emails$labels, primary_label, "")
 	keep <- nzchar(lab)
 	excluded <- emails[!keep, , drop = FALSE]
