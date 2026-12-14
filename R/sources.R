@@ -754,25 +754,31 @@ parse_gmail_labels <- function(value, system = FALSE) {
 	if (is.na(s)) "" else s
 }
 
-# One parsed message (lines after the From_ line) to an Email row, or a skip reason.
+# One parsed message (lines after the From_ line) to an Email row, an unlabelled message's id
+# (list element "excluded"), or a skip reason.
+# NOTE: Unlabelled mail is dropped from the headers alone, before its body text is extracted.
 .message_to_email <- function(lines, account, fallback_id) {
 	tryCatch(
 		{
 			msg <- .parse_part(lines)
-			body <- .plain_text(msg)
 			vals <- vapply(EMAIL_HEADERS, function(h) .header(msg, h), "")
 			if (any(grepl("[\x80-\xff]", vals[!is.na(vals)], useBytes = TRUE))) {
 				return(list(skip = "AttributeError"))
 			}
 			id <- .decode(vals[["message-id"]])
+			id <- if (nzchar(id)) id else fallback_id
+			labels <- parse_gmail_labels(vals[["x-gmail-labels"]])
+			if (!nzchar(primary_label(labels))) {
+				return(list(excluded = id))
+			}
 			list(email = new_emails(
 				account = account,
-				msg_id = if (nzchar(id)) id else fallback_id,
+				msg_id = id,
 				sender = .decode(vals[["from"]]),
 				subject = .decode(vals[["subject"]]),
-				body = body,
+				body = .plain_text(msg),
 				list_id = .decode(vals[["list-id"]]),
-				labels = list(parse_gmail_labels(vals[["x-gmail-labels"]])),
+				labels = list(labels),
 				all_labels = list(parse_gmail_labels(vals[["x-gmail-labels"]], system = TRUE)),
 				date = .decode(vals[["date"]]),
 				automated = .is_automated(msg, .decode(vals[["from"]]))
@@ -783,13 +789,15 @@ parse_gmail_labels <- function(value, system = FALSE) {
 	)
 }
 
-# Emails in a Takeout mbox; unreadable messages are logged and listed in attr "skipped".
+# Labelled emails in a Takeout mbox. Unreadable messages are logged and listed in attr "skipped";
+# the ids of unlabelled ones are in attr "excluded".
 read_mbox <- function(path, account) {
 	guard_note_read(path)
 	con <- file(path, open = "rb")
 	on.exit(close(con))
 	rows <- list()
 	skipped <- character()
+	excluded <- character()
 	key <- -1L
 	cur <- NULL
 	flush_msg <- function() {
@@ -797,7 +805,9 @@ read_mbox <- function(path, account) {
 			return(invisible())
 		}
 		r <- .message_to_email(cur, account, sprintf("%s:%d", basename(path), key))
-		if (is.null(r$email)) {
+		if (!is.null(r$excluded)) {
+			excluded <<- c(excluded, r$excluded)
+		} else if (is.null(r$email)) {
 			log_info(sprintf("Skipping unreadable message %d: %s", key, r$skip), level = "WARNING")
 			skipped <<- c(skipped, sprintf("%d: %s", key, sub(":.*$", "", r$skip)))
 		} else {
@@ -824,5 +834,6 @@ read_mbox <- function(path, account) {
 	flush_msg()
 	emails <- if (length(rows)) do.call(rbind, rows) else new_emails()
 	attr(emails, "skipped") <- skipped
+	attr(emails, "excluded") <- excluded
 	emails
 }

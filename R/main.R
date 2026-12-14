@@ -1,17 +1,29 @@
 # ==== MAINTENANCE NOTES - DO NOT DELETE ====
 # NOTE: Started from emailclf/__main__.py. Usage: Rscript R/main.R INPUT [--out-dir DIR] [--seed N]
-#       Emails without a user label are left out (listed in excluded_<dt>.csv). The rest are
-#       split per primary (deepest) label: TRAIN_SHARE go to training, the others are the test
+#       Steps: read the mail, leave out emails without a user label (from the headers, before
+#       their body text is extracted; listed in excluded_<dt>.csv), extract the body text,
+#       shorten the bodies, check them, then split per primary (deepest) label: TRAIN_SHARE go to training, the others are the test
 #       set, whose predictions go to predictions_<dt>.csv. Seed and counts: split_<dt>.json.
 # NOTE: Parsing check (.check_bodies): an automated email always has text, so an empty body, or
-#       HTML left in a body, means the parser went wrong. Such emails are listed in
+#       HTML left in a body, means the parser went wrong. It runs on the shortened labelled
+#       bodies (owner's choice), so HTML past the kept text is not seen. Such emails are listed in
 #       body_check_<dt>.csv and logged as ERROR, but the run goes on and writes its outputs.
-# NOTE: Before the split, bodies are cut by sender (.shorten_bodies): Grab first sentence, DBS
+# NOTE: Each output file is written as soon as its object exists, not at the end of the run.
+# NOTE: Before the checks and the split, bodies are cut by sender (.shorten_bodies): Grab first sentence, DBS
 #       whole, others OTHER_BODY_CHARS; the model trains on and the outputs hold the cut bodies.
 # NOTE: isNotExactly_<labelled|todo>_<dt>.csv list the emails whose predicted label is not exact
 #       (IS_NOT_EXACTLY_COLS). They hold senders and subjects: owner only, like PRIVATE_* files.
 # NOTE: Every CSV is checked after writing (.check_csv_columns); a row with the wrong number of
 #       columns is logged as ERROR.
+# NOTE: Every line on screen and in the run log starts "YYYY-MM-DD HH:MM:SS LEVEL  " (.emit), LEVEL
+#       one of STEP, INFO, WARNING, ERROR. Lines held before the log opens keep their own time.
+# NOTE: "STEP <name>" lines mark the start of each major step, from "Session starts" (first line
+#       of main) to "Session is completed" (last line, also after an error). Lines from before the
+#       log file is open are held in .log$pending and written when it opens.
+# NOTE: c_logs_run_<dt>.txt is written by the run itself: every message (also shown on screen),
+#       the result line, and a start and a finished line (exit code, seconds), even on an error.
+#       It is opened before the guard starts, so it is not in io_manifest. Bad arguments stop the
+#       run before the output folder is known, so they leave no log.
 # NOTE: session_info_<dt>.json is written last, after the guard stops (so it is not in the
 #       manifest): git commit, R/library/package versions, locale, command line, arguments and
 #       the input SHA-256s. git missing or not a repo gives NA in "code", not an error.
@@ -91,15 +103,48 @@ LOCK_POLL <- 0.05
 	if (length(f)) dirname(normalizePath(f[1L])) else getwd()
 }
 
-log_info <- function(msg, level = "INFO") cat(level, " ", msg, "\n", sep = "", file = stderr())
+# The run log: while a run is open, every message also goes to c_logs_run_<dt>.txt.
+# Width of the level column: the longest level, WARNING.
+LOG_LEVEL_WIDTH <- 7L
+.log <- new.env()
+.log$path <- NULL
+# Lines written before the log file is open (its folder is known only after the arguments are read).
+.log$pending <- NULL
+
+# Writes a message to a stream (stdout for the result, stderr for messages) and to the run log,
+# in sysadmin style: "YYYY-MM-DD HH:MM:SS LEVEL   message". Each line of a multi-line message
+# gets its own stamp, so every line can be sorted and filtered on its own.
+# A failed log write is dropped silently: logging the failure would loop back here.
+.emit <- function(msg, con, level = "INFO") {
+	lines <- strsplit(sub("\n+$", "", msg), "\n", fixed = TRUE)[[1L]]
+	if (!length(lines)) lines <- ""
+	text <- paste0(format(Sys.time(), "%Y-%m-%d %H:%M:%S"), " ", sprintf("%-*s", LOG_LEVEL_WIDTH, level), " ", lines, "\n", collapse = "")
+	cat(text, file = con)
+	if (!is.null(.log$path)) {
+		tryCatch(cat(text, file = .log$path, append = TRUE), error = function(e) NULL)
+	} else if (!is.null(.log$pending)) {
+		.log$pending <- c(.log$pending, text)
+	}
+}
+
+# Marks the start of a major step of the run, on screen and in the run log.
+.step <- function(name) .emit(name, stderr(), "STEP")
+
+log_info <- function(msg, level = "INFO") .emit(msg, stderr(), level)
 
 .show_path <- function(p) if (.Platform$OS.type == "windows") gsub("/", "\\", p, fixed = TRUE) else p
 
+# Labelled emails of all mailboxes; the unlabelled ones (left out while reading) are in attr "excluded".
 load_emails <- function(mboxes) {
+	excluded <- list()
 	parts <- lapply(mboxes, function(path) {
 		mine <- read_mbox(path, .file_stem(path))
 		n_skip <- length(attr(mine, "skipped"))
-		log_info(sprintf("%s: %d emails, %d skipped", basename(path), nrow(mine), n_skip))
+		ex <- attr(mine, "excluded")
+		excluded[[length(excluded) + 1L]] <<- data.frame(account = rep(.file_stem(path), length(ex)), msg_id = ex)
+		log_info(sprintf(
+			"%s: %d emails, %d skipped, %d without a user label left out", basename(path), nrow(mine) + length(ex), n_skip, length(ex)
+		))
 		if (n_skip) {
 			log_info(sprintf(
 				"Parsing check: %d emails in %s could not be parsed and are left out; the parser went wrong for them",
@@ -108,7 +153,19 @@ load_emails <- function(mboxes) {
 		}
 		mine
 	})
-	do.call(rbind, parts)
+	emails <- do.call(rbind, parts)
+	attr(emails, "excluded") <- do.call(rbind, excluded)
+	emails
+}
+
+# Lists the unlabelled emails left out while reading (written as soon as reading ends).
+.write_excluded <- function(emails, path) {
+	ex <- attr(emails, "excluded")
+	ex_path <- .out_path(path, "excluded", "csv")
+	guard_note_write(ex_path)
+	.write_csv(ex_path, c("account", "msg_id"), list(ex$account, ex$msg_id))
+	n_in <- nrow(emails) + nrow(ex)
+	log_info(sprintf("Left out %d of %d emails without a user label (listed in %s)", nrow(ex), n_in, basename(ex_path)))
 }
 
 .csv_field <- function(x) {
@@ -264,17 +321,16 @@ split_train_test <- function(lab, share = TRAIN_SHARE) {
 
 # Leave out emails without a user label, split the rest, train, and write the test predictions
 # to `path`. Returns c(trained on, tested).
+# Steps after reading: shorten the bodies, check them, split, train, predict, compare. Each output
+# file is written as soon as its object exists.
+# NOTE: The checks run on the shortened bodies, so HTML left past the kept text is not seen.
 predict_to_csv <- function(emails, path, seed = DEFAULT_SEED, use_rules = FALSE) {
-	.check_bodies(emails, path)
+	n_excluded <- nrow(attr(emails, "excluded"))
+	.step("Shorten the bodies")
 	emails$body <- .shorten_bodies(emails)
+	.step("Check the bodies")
+	.check_bodies(emails, path)
 	lab <- vapply(emails$labels, primary_label, "")
-	keep <- nzchar(lab)
-	excluded <- emails[!keep, , drop = FALSE]
-	ex_path <- .out_path(path, "excluded", "csv")
-	guard_note_write(ex_path)
-	.write_csv(ex_path, c("account", "msg_id"), list(excluded$account, excluded$msg_id))
-	emails <- emails[keep, , drop = FALSE]
-	lab <- lab[keep]
 	if (!nrow(emails)) stop(emailclf_error("no labelled emails to train on", "emailclf_value_error"))
 	set.seed(seed)
 	is_train <- split_train_test(lab)
@@ -291,21 +347,20 @@ predict_to_csv <- function(emails, path, seed = DEFAULT_SEED, use_rules = FALSE)
 			rng_used_by_split = "generator + sample (sample.int)", r_version = R.version.string
 		),
 		counts = list(
-			emails_in = length(keep), excluded = nrow(excluded), used = nrow(emails), train = nrow(train),
+			emails_in = nrow(emails) + n_excluded, excluded = n_excluded, used = nrow(emails), train = nrow(train),
 			test = nrow(test), labels = length(unique(lab)), labels_in_test = n_test_labels
 		)
 	), auto_unbox = TRUE, pretty = 2), split_path)
-	log_info(sprintf(
-		"Left out %d of %d emails without a user label (listed in %s)", nrow(excluded), length(keep), basename(ex_path)
-	))
 	log_info(sprintf(
 		"%s used for training. %s used for testing (%d and %d of %d emails; seed %d)",
 		.pct(nrow(train), nrow(emails)), .pct(nrow(test), nrow(emails)), nrow(train), nrow(test), nrow(emails), seed
 	))
 	log_info(sprintf("%d of %d labels have test emails", n_test_labels, length(unique(lab))))
+	.step("Train the model")
 	m <- classifier_fit(train)
 	.save_rds(m, .private_path(path, "model", "rds"))
 	log_info(sprintf("Sender rules: %d learned, %s", length(m$rules), if (use_rules) "applied (--use-rules)" else "not applied"))
+	.step("Predict - test set")
 	p <- classifier_predict(m, test, use_rules = use_rules)
 	.save_rds(p, .private_path(path, "p", "rds"))
 	guard_note_write(path)
@@ -315,8 +370,10 @@ predict_to_csv <- function(emails, path, seed = DEFAULT_SEED, use_rules = FALSE)
 	)
 	.save_with_predictions(test, p, path, "todo")
 	# Every training email has a label, so m$vec$x holds their rows in this order: no second split.
+	.step("Predict - training set")
 	p_t <- classifier_predict(m, train, x = m$vec$x, use_rules = use_rules)
 	.save_with_predictions(train, p_t, path, "labelled")
+	.step("Compare")
 	for (s in list(list("training", p_t, lab[is_train]), list("test", p, lab[!is_train]))) {
 		same <- sum(s[[2L]]$label == s[[3L]])
 		n <- length(s[[3L]])
@@ -376,18 +433,25 @@ lock_release <- function(lock) {
 	dir.create(out, recursive = TRUE, showWarnings = FALSE)
 	lock <- .lock_path(out)
 	if (!lock_acquire(lock)) {
-		cat("Another emailclf run is in progress.\n", file = stderr())
+		log_info("Another emailclf run is in progress.", "ERROR")
 		return(3L)
 	}
 	on.exit(lock_release(lock))
 	tryCatch(
 		{
-			n <- predict_to_csv(load_emails(mboxes), path, seed, use_rules)
-			cat(sprintf("Trained on %d, predicted %d test emails -> %s\n", n[1L], n[2L], .show_path(path)))
+			# The three steps run per message in one pass (labels are read from the headers first and an
+			# unlabelled message is dropped before its body is extracted), so they are marked together.
+			.step("Read the mail")
+			.step("Remove unlabelled mail")
+			.step("Extract the body text")
+			emails <- load_emails(mboxes)
+			.write_excluded(emails, path)
+			n <- predict_to_csv(emails, path, seed, use_rules)
+			.emit(sprintf("Trained on %d, predicted %d test emails -> %s", n[1L], n[2L], .show_path(path)), stdout())
 			0L
 		},
 		emailclf_value_error = function(e) {
-			cat("Cannot train: ", conditionMessage(e), "\n", sep = "", file = stderr())
+			log_info(paste("Cannot train:", conditionMessage(e)), "ERROR")
 			2L
 		}
 	)
@@ -438,7 +502,7 @@ USAGE <- "usage: emailclf [-h] [--out-dir OUT_DIR] [--seed SEED] [--use-rules] i
 }
 
 .usage_error <- function(msg) {
-	cat(USAGE, "\nemailclf: error: ", msg, "\n", sep = "", file = stderr())
+	.emit(paste0(USAGE, "\nemailclf: error: ", msg), stderr(), "ERROR")
 	2L
 }
 
@@ -550,6 +614,13 @@ USAGE <- "usage: emailclf [-h] [--out-dir OUT_DIR] [--seed SEED] [--use-rules] i
 }
 
 main <- function(argv = commandArgs(TRUE)) {
+	.log$pending <- character()
+	# A run that stops before its log opens (bad arguments, --help) still ends with the last STEP line.
+	on.exit({
+		if (is.null(.log$path)) .step("Session is completed")
+		.log$pending <- NULL
+	})
+	.step("Session starts")
 	args <- .parse_args(argv)
 	if (!is.null(args$exit)) {
 		return(args$exit)
@@ -560,6 +631,38 @@ main <- function(argv = commandArgs(TRUE)) {
 	out <- args$out_dir
 	started <- Sys.time()
 	stamp <- format(started, "%Y%m%d_%H%M%S")
+	.log_open(file.path(out, sprintf("c_logs_run_%s.txt", stamp)))
+	status <- "stopped by an error"
+	on.exit(
+		{
+			log_info(sprintf("Run finished: %s after %.0f s", status, as.numeric(difftime(Sys.time(), started, units = "secs"))))
+			.step("Session is completed")
+			.log$path <- NULL
+		},
+		add = TRUE
+	)
+	log_info(paste("Run started:", .command_line(argv)))
+	code <- .main_run(argv, args, out, stamp, started)
+	status <- sprintf("exit code %d", code)
+	code
+}
+
+# Opens the run log for this run; it is written to as messages come, so a crash keeps what came before.
+.log_open <- function(path) {
+	ok <- tryCatch(
+		{
+			dir.create(dirname(path), recursive = TRUE, showWarnings = FALSE)
+			file.create(path)
+		},
+		error = function(e) FALSE
+	)
+	.log$path <- if (isTRUE(ok)) path else NULL
+	if (isTRUE(ok)) tryCatch(cat(.log$pending, sep = "", file = path, append = TRUE), error = function(e) NULL)
+	.log$pending <- NULL
+	if (!isTRUE(ok)) log_info(sprintf("Could not open the run log %s; messages go to the screen only", path), "WARNING")
+}
+
+.main_run <- function(argv, args, out, stamp, started) {
 	session_path <- file.path(out, sprintf("session_info_%s.json", stamp))
 	guard_enter()
 	g <- tryCatch(
@@ -575,6 +678,7 @@ main <- function(argv = commandArgs(TRUE)) {
 		},
 		# An unexpected error (e.g. out of memory) still records the safety check before stopping.
 		error = function(e) {
+			log_info(paste("Run stopped:", conditionMessage(e)), "ERROR")
 			g <- guard_exit()
 			if (!is.null(g) && dir.exists(out)) {
 				guard_write_manifest(g, file.path(out, sprintf("io_manifest_%s.json", stamp)))
@@ -590,7 +694,7 @@ main <- function(argv = commandArgs(TRUE)) {
 	guard_write_manifest(g, manifest)
 	.write_record(.session_info(stamp, argv, args, started, g), session_path, "Session info")
 	if (!guard_mail_unchanged(g) || length(g$network_attempts)) {
-		cat("WARNING: safety check failed, see ", .show_path(manifest), "\n", sep = "", file = stderr())
+		log_info(paste("Safety check failed, see", .show_path(manifest)), "WARNING")
 		return(4L)
 	}
 	code
