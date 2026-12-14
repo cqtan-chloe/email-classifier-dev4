@@ -4,19 +4,19 @@
 
 ### Coverage
 
-As of 2026-12-14, the tests run 88.6% of the 1,345 lines in `R/*.R`:
+As of 2026-12-14, the tests run 91.4% of the 1,345 lines in `R/*.R`:
 
 | File | Lines covered |
 |---|---|
 | `R/guard.R` | 100.0% |
 | `R/main.R` | 96.0% |
 | `R/model.R` | 93.2% |
-| `R/records.R` | 81.2% |
-| `R/sources.R` | 82.6% |
+| `R/records.R` | 82.1% |
+| `R/sources.R` | 90.0% |
 
 Most uncovered lines are rare branches:
 
-- `sources.R`: other character sets, broken encodings, nested multipart mail and attachments
+- `sources.R`: rarer failure paths, such as a charset the system cannot convert at all
 - `records.R`: unusual address formats
 - `model.R`: a few fallback paths
 
@@ -93,7 +93,7 @@ Run these commands from the `email-classifier-dev4` folder.
 
 ## Test files
 
-There are 62 tests with 221 checks, all passing. They run on made-up mail only, never on real mail. The test files are in `tests/testthat/`:
+There are 95 tests with 327 checks, all passing. They run on made-up mail only, never on real mail. The test files are in `tests/testthat/`:
 
 | File | Tests |
 |---|---|
@@ -101,7 +101,7 @@ There are 62 tests with 221 checks, all passing. They run on made-up mail only, 
 | <code>test&#8209;sources.R</code> | Quick checks of single functions on small inputs: the input-list rules and every input error, Gmail label parsing, encoded headers, HTML and tables to text |
 | <code>test&#8209;model.R</code> | TF-IDF, logistic regression probabilities, the classifier's predictions |
 | <code>test&#8209;guard.R</code> | Network blocked and recorded, proxies restored, changed mail detected, reused hashes, the manifest |
-| <code>test&#8209;edge&#8209;cases.R</code> | Whether the code can parse the 18 edge-case emails (see below), and that the generator reproduces the committed mailboxes |
+| <code>test&#8209;edge&#8209;cases.R</code> | Whether the code can parse the 53 edge cases (see below), and that the generator reproduces the committed mailboxes |
 | <code>test&#8209;main.R</code> | A full run (outputs, `session_info` written first, time-stamped log, STEP order, excluded mail, split counts); exit codes 2, 3 and 4; errors during a run; argument parsing; body shortening and checks; CSV checks |
 
 `testthat/helper-emailclf.R` loads the code and the ordinary-mail generator for the tests.
@@ -114,7 +114,7 @@ All edge cases live in one place, and each part has one job:
 
 | File | Job |
 |---|---|
-| `tests/generate_edge_cases.R` | Generates the mbox inputs with unusual formats: 18 hand-written emails in `samples/sample_account_a.mbox` and `samples/sample_account_b.mbox` |
+| `tests/generate_edge_cases.R` | Generates the mbox inputs with unusual formats: 49 hand-written emails in `samples/sample_account_a.mbox` and `samples/sample_account_b.mbox`, and 4 whole mailbox files in unusual shapes (`samples/sample_file_*.mbox`) |
 | `tests/testthat/test-edge-cases.R` | Checks whether the code can parse these unusual inputs: it reads both mailboxes as a run reads real mail and compares each email with its expected result |
 | `tests/testthat/test-sources.R` | Keeps only quick checks of individual functions (for example, that `.body_text()` turns one piece of HTML into text). It has no whole emails: a new unusual format becomes an edge case instead |
 
@@ -137,8 +137,53 @@ All edge cases live in one place, and each part has one job:
 | 16 | HTML body with a broken tag | Body "broken tag" |
 | 17 | Link with a tracking query string | Body "See https://x.example/a/b now" |
 | 18 | Subject in quoted-printable ISO-8859-1 | Subject "caf&eacute; au lait" |
+| **Multipart mail** | | |
+| 19 | `multipart/alternative` with a text part and an HTML part | Body from the HTML part: "HTML version of the news." |
+| 20 | Nested multipart (`mixed` holding `alternative`) with a PDF attachment | Body "Your invoice is attached." |
+| 21 | An image attachment next to the text | Body "Here is the photo." |
+| 22 | A text part sent as a file (`filename=`) | Not the body; body "My notes are attached." |
+| 23 | Boundary in quotes with unusual characters; closing boundary missing | Body "Meeting at eight." |
+| 24 | Multipart with an image only, no text part | Empty body |
+| **Encodings and character sets** | | |
+| 25 | Quoted-printable body with a soft line break and `=3D` | Body "This is a long line that is softwrapped, and 1+1=2." |
+| 26 | Body in Windows-1252 (euro sign, curly quotes) | Body "Price: &euro;5, &ldquo;quoted&rdquo;" |
+| 27, 28, 29 | Bodies in GBK, Big5 and Shift_JIS | The Chinese and Japanese greetings, as UTF-8 |
+| 30 | Misspelled charset name `utf8` | Read as UTF-8 |
+| 31 | Unknown charset name `x-unknown` | Read as plain text |
+| 32 | Base64 body with a stray character, a space and no padding | Body "Hello world!" |
+| 33 | Subject of two encoded words folded over two lines | Subject "Hello World" (joined with no extra space) |
+| 34 | Encoded word whose base64 cannot be decoded | Skipped and logged as HeaderParseError (Python crashes here) |
+| 49 | Encoded word whose base64 lacks its padding | Tolerated, as Python does: subject "Hello" |
+| **Headers** | | |
+| 35 | Header names in lower case | Read as usual |
+| 36 | Two `Subject` headers | The first one counts |
+| 37 | Sender with an encoded display name | Name "Zo&euml; Tan", address `zoe@example.net` |
+| 38 | `From` with two addresses | No single address is taken: empty address, the whole field as the name |
+| 39 | No `Message-ID` | Named by its file and position: `sample_account_b.mbox:19` |
+| 40 | Label line folded many times, with system labels | Three user labels; the system labels are dropped |
+| **Labels** | | |
+| 41 | Label with non-ASCII letters, encoded | Label "Re&ccedil;us/Caf&eacute;" |
+| 42 | Deep label path (`80 receipts/Grab/Food`) | Kept whole |
+| 43 | Duplicate labels and blanks between commas | Blanks dropped; duplicates kept (three times `Shopping/Shop`) |
+| 44 | User label that starts like a system label (`Important stuff`) | Kept |
+| **The mbox file** | | |
+| 45 | Body line starting with `>From ` | Stays one email; the line is kept as written |
+| F1 | A mailbox file with LF line ends | Read as usual |
+| F2 | An empty mailbox file | No emails, no error |
+| F3 | A mailbox file with only a `From ` line | One empty message, left out as unlabelled |
+| F4 | A mailbox file starting with a UTF-8 byte order mark | Read as usual |
+| **Bodies** | | |
+| 46 | Very long body (100,000 characters) | Read whole |
+| 47 | HTML with a script, a style and a comment | Body "Visible text." only |
+| 48 | HTML with only an image | Empty body |
 
-Cases 01-11 come from the Python version and are written byte for byte as it writes them; 12-18 were added in R.
+Cases 01-11 come from the Python version and are written byte for byte as it writes them; 12 and later were added in R. The cases marked F are whole mailbox files, each read as its own account.
+
+Some results describe how the code behaves now, not necessarily how it should; they are worth a decision:
+
+- **19:** for text plus HTML, the HTML part is used, not the plain text.
+- **38:** with two senders, no address is taken, so the email has no sender sub-label.
+- **43:** duplicate labels are kept, so the same label appears three times.
 
 ### How to run the edge-case tests
 
@@ -170,7 +215,8 @@ To add a case: write the email in `generate_edge_cases.R`, add its expected resu
 |---|---|---|
 | **Simulates** | A bunch of ordinary emails: typical labels, senders and bodies | A few unusual emails: one unusual format each |
 | **Used for** | Testing the pipeline: reading, splitting, training, predicting, writing outputs | Checking the parsing: each email is read correctly |
-| **How many** | Any number (`generate(n, seed)`); the tests use up to 200 | Exactly 18 |
+| **How many** | Any number (`generate(n, seed)`); the tests use up to 200 | Exactly 53: 49 emails and 4 mailbox files |
 | **How emails are built** | From fields (sender, subject, body, labels); the writer makes the headers | Headers and bytes written exactly as given, so the unusual formats survive |
-| **Output** | `.mbox` files in temporary folders, deleted after each test | `samples/sample_account_a.mbox` and `sample_account_b.mbox`, committed |
+| **Output** | `.mbox` files in temporary folders, deleted after each test | `samples/sample_account_a.mbox`, `sample_account_b.mbox` and `sample_file_*.mbox`, committed; the tests write copies to a temporary folder |
 | **How it runs** | Loaded automatically before the tests | Its mailboxes are rebuilt by `test-edge-cases.R`; run it by hand to rewrite the committed files |
+| **Logs** | A WARNING each time it writes a file: "fake data is being simulated", "the files generated is:", then the path | The same WARNING, with the paths of all the files it wrote |

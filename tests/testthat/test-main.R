@@ -162,6 +162,33 @@ test_that(".emit stamps every line of a message with the time and a padded level
 	expect_equal(substring(utils::capture.output(log_info("100% %s"), type = "message"), 21L), "INFO    100% %s")
 })
 
+test_that("both mail generators log a WARNING naming every file they write", {
+	dir <- withr::local_tempdir("c_tmp_sim_")
+	f <- file.path(dir, "one.mbox")
+	lines <- utils::capture.output(write_mbox(f, generate(2L, 1L)), type = "message")
+	expect_equal(substring(lines, 21L), c(
+		"WARNING fake data is being simulated", "WARNING the files generated is:", paste("WARNING", .show_path(f))
+	))
+	gen <- new.env()
+	sys.source(file.path(ROOT, "tests", "generate_edge_cases.R"), envir = gen)
+	written <- NULL
+	lines <- utils::capture.output(written <- gen$build(dir), type = "message")
+	expect_equal(substring(lines, 21L), c(
+		"WARNING fake data is being simulated", "WARNING the files generated is:", paste("WARNING", .show_path(written))
+	))
+})
+
+test_that("main() run inside an open log restores that log when it ends", {
+	outer <- withr::local_tempfile(pattern = "c_tmp_outer_", fileext = ".txt")
+	file.create(outer)
+	old <- .log$path
+	.log$path <- outer
+	withr::defer(.log$path <- old)
+	utils::capture.output(utils::capture.output(main("--help")), type = "message") # help text and return value kept off screen
+	expect_equal(.log$path, outer)
+	expect_equal(length(readLines(outer)), 0L)
+})
+
 test_that("split_train_test keeps 75% of each label in training, at least one", {
 	withr::local_seed(1L)
 	lab <- c(rep("a", 4L), "b", "c", "c")
@@ -189,6 +216,7 @@ test_that(".check_bodies lists empty, HTML and short bodies of automated mail on
 	)
 	e$sender[5L] <- "P <p@person.example>"
 	n <- NULL
+	local_no_log()
 	lines <- utils::capture.output(n <- .check_bodies(e, file.path(dir, "predictions_x.csv")), type = "message")
 	expect_equal(n, 2L)
 	chk <- utils::read.csv(file.path(dir, "body_check_x.csv"))
@@ -206,6 +234,7 @@ test_that(".write_csv quotes fields so every row keeps its columns", {
 	expect_equal(back$text, sub("\\", "|", vals, fixed = TRUE))
 	writeLines(c("a,b", "1,2,3"), f)
 	n <- NULL
+	local_no_log()
 	lines <- utils::capture.output(n <- .check_csv_columns(f, 2L), type = "message")
 	expect_equal(n, 1L)
 	expect_match(lines, "CSV check: 1 of 2 rows")
@@ -224,6 +253,7 @@ test_that(".check_csv_columns counts rows by quotes, not by lines", {
 	bad_rows <- function(text) {
 		writeBin(charToRaw(text), f)
 		n <- NULL
+		local_no_log()
 		utils::capture.output(n <- .check_csv_columns(f, 2L), type = "message")
 		n
 	}

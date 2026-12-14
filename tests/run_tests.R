@@ -100,14 +100,10 @@ local({
 		),
 		deparse(file.path(root, "tests", "testthat")), deparse(report("tests", "xml"))
 	), driver)
-	# The tests run main(), which opens and closes its own run logs: the test log is set aside meanwhile.
-	test_log <- .log$path
-	.log$path <- NULL
 	cov <- tryCatch(
 		if (coverage) covr::environment_coverage(globalenv(), test_files = driver) else sys.source(driver, envir = new.env()),
 		error = function(e) e
 	)
-	.log$path <- test_log
 	.log$pending <- NULL
 	unlink(driver)
 	rm(".c_test_run", envir = globalenv())

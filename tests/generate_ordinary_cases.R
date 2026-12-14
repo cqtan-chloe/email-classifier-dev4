@@ -8,7 +8,8 @@
 #       line ends on Windows (os.linesep), the same headers in the same order, ">From " escaping.
 #       Non-ASCII or long-line bodies are written base64 (Python may pick quoted-printable).
 # GOTCHA: Like Python's mailbox.mbox, an existing file is appended to, not replaced.
-# GOTCHA: Needs R/records.R sourced first (new_emails, email_fields).
+# GOTCHA: Needs R/main.R sourced first (new_emails, email_fields, log_simulated).
+# NOTE: write_mbox() logs a WARNING with the file it wrote, so made-up mail is never taken for real.
 # ===========================================
 
 # top label -> uses sender sub-label, senders (display name, domain, accounts), subjects
@@ -126,5 +127,6 @@ write_mbox <- function(path, emails, realistic = TRUE) {
 	con <- file(path, open = "ab")
 	on.exit(close(con))
 	if (length(out)) writeBin(charToRaw(enc2utf8(paste0(paste(out, collapse = "\r\n"), "\r\n"))), con)
+	log_simulated(path)
 	invisible(path)
 }

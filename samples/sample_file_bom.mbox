@@ -1,0 +1,8 @@
+﻿From sample@example.invalid Thu Jan  1 00:00:00 1970
+Message-ID: <f4@sample>
+From: Shop <orders@shop.example>
+Subject: BOM first
+X-Gmail-Labels: Shopping/Shop
+
+The file starts with a BOM.
+

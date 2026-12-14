@@ -133,6 +133,11 @@ LOG_LEVEL_WIDTH <- 7L
 
 log_info <- function(msg, level = "INFO") .emit(msg, stderr(), level)
 
+# Called by the test mail generators, so a log always shows when its mail was made up.
+log_simulated <- function(paths) {
+	log_info(paste(c("fake data is being simulated", "the files generated is:", .show_path(paths)), collapse = "\n"), "WARNING")
+}
+
 .show_path <- function(p) if (.Platform$OS.type == "windows") gsub("/", "\\", p, fixed = TRUE) else p
 
 # Labelled emails of all mailboxes; the unlabelled ones (left out while reading) are in attr "excluded".
@@ -641,10 +646,16 @@ USAGE <- "usage: emailclf [-h] [--out-dir OUT_DIR] [--seed SEED] [--use-rules] i
 }
 
 main <- function(argv = commandArgs(TRUE)) {
+	# A log already open (the test log, when the tests call main()) is set aside and restored at the end.
+	outer_log <- .log$path
+	.log$path <- NULL
 	.log$pending <- character()
 	# A run that stops before its log opens (bad arguments, --help) still ends with the last STEP line.
 	on.exit({
-		if (is.null(.log$path)) .step("Session is completed")
+		if (is.null(.log$path)) {
+			.step("Session is completed")
+			.log$path <- outer_log
+		}
 		.log$pending <- NULL
 	})
 	.step("Session starts")
@@ -670,7 +681,7 @@ main <- function(argv = commandArgs(TRUE)) {
 		{
 			log_info(sprintf("Run finished: %s after %.0f s", status, as.numeric(difftime(Sys.time(), started, units = "secs"))))
 			.step("Session is completed")
-			.log$path <- NULL
+			.log$path <- outer_log
 		},
 		add = TRUE
 	)

@@ -73,3 +73,163 @@ X-Gmail-Labels: People/Friend
 
 Shall we?
 
+From sample@example.invalid Thu Jan  1 00:00:00 1970
+Message-ID: <c23@sample>
+From: Club <club@club.example>
+Subject: Meeting
+X-Gmail-Labels: Clubs/Club
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="=_b23 x'(+)"
+
+--=_b23 x'(+)
+Content-Type: text/plain; charset=utf-8
+
+Meeting at eight.
+
+From sample@example.invalid Thu Jan  1 00:00:00 1970
+Message-ID: <c24@sample>
+From: Friend <friend@example.net>
+Subject: Picture only
+X-Gmail-Labels: People/Friend
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary=MIX24
+
+--MIX24
+Content-Type: image/png
+Content-Disposition: attachment; filename="p.png"
+Content-Transfer-Encoding: base64
+
+iVBORw0KGgo=
+--MIX24--
+
+From sample@example.invalid Thu Jan  1 00:00:00 1970
+Message-ID: <c25@sample>
+From: News <news@paper.example>
+Subject: Long line
+X-Gmail-Labels: News/Paper
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: quoted-printable
+
+This is a long line that is soft=
+wrapped, and 1+1=3D2.
+
+From sample@example.invalid Thu Jan  1 00:00:00 1970
+Message-ID: <c26@sample>
+From: Shop <orders@shop.example>
+Subject: Price
+X-Gmail-Labels: Shopping/Shop
+Content-Type: text/plain; charset=windows-1252
+
+Price: €5, “quoted”
+
+From sample@example.invalid Thu Jan  1 00:00:00 1970
+Message-ID: <c27@sample>
+From: Friend <friend@example.net>
+Subject: Greeting GBK
+X-Gmail-Labels: People/Friend
+Content-Type: text/plain; charset=gbk
+
+ÄãºÃ
+
+From sample@example.invalid Thu Jan  1 00:00:00 1970
+Message-ID: <c32@sample>
+From: News <news@paper.example>
+Subject: Bad base64
+X-Gmail-Labels: News/Paper
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: base64
+
+SGVsbG8gd29y bGQh*
+
+From sample@example.invalid Thu Jan  1 00:00:00 1970
+Message-ID: <c33@sample>
+From: News <news@paper.example>
+Subject: =?UTF-8?B?SGVsbG8g?=
+ =?UTF-8?B?V29ybGQ=?=
+X-Gmail-Labels: News/Paper
+
+Two encoded words.
+
+From sample@example.invalid Thu Jan  1 00:00:00 1970
+Message-ID: <c34@sample>
+From: News <news@paper.example>
+Subject: =?UTF-8?B?SGVsbG8gV?=
+X-Gmail-Labels: News/Paper
+
+Bad encoded word.
+
+From sample@example.invalid Thu Jan  1 00:00:00 1970
+Message-ID: <c37@sample>
+From: =?UTF-8?B?Wm/DqyBUYW4=?= <zoe@example.net>
+Subject: Encoded name
+X-Gmail-Labels: People/Friend
+
+Hi from Zoe.
+
+From sample@example.invalid Thu Jan  1 00:00:00 1970
+Message-ID: <c38@sample>
+From: Ann <ann@example.net>, Ben <ben@example.net>
+Subject: Two senders
+X-Gmail-Labels: People/Friend
+
+Hi from two people.
+
+From sample@example.invalid Thu Jan  1 00:00:00 1970
+From: Shop <orders@shop.example>
+Subject: No message id
+X-Gmail-Labels: Shopping/Shop
+
+No Message-ID.
+
+From sample@example.invalid Thu Jan  1 00:00:00 1970
+Message-ID: <c41@sample>
+From: Cafe <cafe@example.com>
+Subject: Receipt
+X-Gmail-Labels: =?UTF-8?Q?Re=C3=A7us/Caf=C3=A9?=
+
+Thank you.
+
+From sample@example.invalid Thu Jan  1 00:00:00 1970
+Message-ID: <c42@sample>
+From: Grab <no-reply@grab.com>
+Subject: Your food order
+X-Gmail-Labels: 80 receipts/Grab/Food
+
+Your order is on its way. Enjoy.
+
+From sample@example.invalid Thu Jan  1 00:00:00 1970
+Message-ID: <c45@sample>
+From: News <news@paper.example>
+Subject: Escaped From
+X-Gmail-Labels: News/Paper
+
+Hello.
+>From the team, with thanks.
+Bye.
+
+From sample@example.invalid Thu Jan  1 00:00:00 1970
+Message-ID: <c47@sample>
+From: Shop <news@shop.example>
+Subject: Scripts
+X-Gmail-Labels: Shopping/Shop
+Content-Type: text/html; charset=utf-8
+
+<html><head><style>p { color: red; }</style><script>var hidden = 1;</script></head><body><!-- a comment --><p>Visible text.</p></body></html>
+
+From sample@example.invalid Thu Jan  1 00:00:00 1970
+Message-ID: <c48@sample>
+From: Shop <news@shop.example>
+Subject: Image only
+X-Gmail-Labels: Shopping/Shop
+Content-Type: text/html; charset=utf-8
+
+<html><body><img src="cid:banner" alt=""></body></html>
+
+From sample@example.invalid Thu Jan  1 00:00:00 1970
+Message-ID: <c49@sample>
+From: News <news@paper.example>
+Subject: =?UTF-8?B?SGVsbG8?=
+X-Gmail-Labels: News/Paper
+
+Padding missing.
+

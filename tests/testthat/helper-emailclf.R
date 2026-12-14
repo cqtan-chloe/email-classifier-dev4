@@ -28,6 +28,14 @@ local_global <- function(name, value, frame = parent.frame()) {
 	withr::defer(assign(name, old, envir = globalenv()), envir = frame)
 }
 
+# For a test that triggers errors on purpose: its log lines stay off the open log (the test log),
+# where they would read as real failures. The test still captures them from the screen.
+local_no_log <- function(frame = parent.frame()) {
+	old <- .log$path
+	.log$path <- NULL
+	withr::defer(.log$path <- old, envir = frame)
+}
+
 # Writes synthetic mail, one mbox per account (a.mbox, b.mbox), and the .txt list naming them.
 # unlabelled: emails per account written without a user label (they must be left out).
 local_mail <- function(n = 200L, seed = 1L, unlabelled = 0L, frame = parent.frame()) {

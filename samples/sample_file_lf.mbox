@@ -1,0 +1,8 @@
+From sample@example.invalid Thu Jan  1 00:00:00 1970
+Message-ID: <f1@sample>
+From: Shop <orders@shop.example>
+Subject: LF only
+X-Gmail-Labels: Shopping/Shop
+
+Line ends are LF only.
+
