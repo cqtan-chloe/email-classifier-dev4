@@ -17,19 +17,37 @@ and holds only the run itself, so the steps of a run can be read from top to bot
 
 ## What a run does, step by step
 
-The steps of a run, in order. Names in bold are the `STEP` lines in the run log; steps 2 and 6 have no `STEP` line of their own. The file that holds each step's code is in brackets.
+The steps of a run, in order, with the file that holds each step's code in brackets. The names of steps 1, 3-5 and 7-11 are the `STEP` lines in the run log; steps 2 and 6 have no `STEP` line of their own.
 
-1. **Session starts**: read the arguments [`main.R`]; write `session_info_<dt>.json` [`session.R`]; open the run log [`logger.R`].
-2. Start the safety guard: block network calls and hash the mail files [`guard.R`]; take the lock [`lock.R`].
-3. **Read the mail, Remove unlabelled mail, Extract the body text**: one pass per message [`read_mailbox.R`, `records.R`]; list the unlabelled emails in `excluded_<dt>.csv` [`outputs.R`].
-4. **Shorten the bodies** [`checks.R`].
-5. **Check the bodies**: list the problems in `body_check_<dt>.csv` [`checks.R`].
-6. Split the labelled emails into training and test sets; write `split_<dt>.json` [`main.R`].
-7. **Train the model** [`model.R`]; save it [`outputs.R`].
-8. **Predict - test set**: write `predictions_<dt>.csv` and the `PRIVATE_todo_*` files [`model.R`, `outputs.R`].
-9. **Predict - training set**: write the `PRIVATE_labelled_*` files [`model.R`, `outputs.R`].
-10. **Compare** the predicted labels with the real ones [`main.R`].
-11. **Session is completed**: write `io_manifest_<dt>.json` [`guard.R`]; release the lock [`lock.R`].
+1. **Session starts**
+   - Read the arguments [`main.R`]
+   - Write `session_info_<dt>.json` [`session.R`]
+   - Open the run log [`logger.R`]
+2. **Start the safety guard**
+   - Block network calls and hash the mail files [`guard.R`]
+   - Take the lock [`lock.R`]
+3. **Read the mail, Remove unlabelled mail, Extract the body text**
+   - One pass per message [`read_mailbox.R`, `records.R`]
+   - List the unlabelled emails in `excluded_<dt>.csv` [`outputs.R`]
+4. **Shorten the bodies**
+   - Cut each body by sender [`checks.R`]
+5. **Check the bodies**
+   - List the problems in `body_check_<dt>.csv` [`checks.R`]
+6. **Split**
+   - Divide the labelled emails into training and test sets [`main.R`]
+   - Write `split_<dt>.json` [`main.R`]
+7. **Train the model**
+   - Fit the classifier on the training set [`model.R`]
+   - Save it [`outputs.R`]
+8. **Predict - test set**
+   - Write `predictions_<dt>.csv` and the `PRIVATE_todo_*` files [`model.R`, `outputs.R`]
+9. **Predict - training set**
+   - Write the `PRIVATE_labelled_*` files [`model.R`, `outputs.R`]
+10. **Compare**
+   - Compare the predicted labels with the real ones [`main.R`]
+11. **Session is completed**
+   - Write `io_manifest_<dt>.json` [`guard.R`]
+   - Release the lock [`lock.R`]
 
 ## The other files
 
