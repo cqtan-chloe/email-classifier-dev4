@@ -3,14 +3,6 @@ c_bak_*
 c_tmp_*
 c_logs_*
 
-# Python
-__pycache__/
-*.py[cod]
-.venv/
-venv/
-.pytest_cache/
-.ruff_cache/
-
 # Secrets and private mail data - never commit
 credentials*.json
 token*.json
@@ -29,8 +21,6 @@ predictions_*.csv
 settings.toml
 out/
 out1/
-*.egg-info/
-.coverage
 
 # Word lock files and model checkpoints written by training libraries
 ~$*

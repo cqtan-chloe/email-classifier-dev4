@@ -24,8 +24,6 @@ GUARD_DEAD_PROXY <- "http://127.0.0.1:9"
 
 sha256_file <- function(path) digest::digest(file = path, algo = "sha256")
 
-guard_active <- function() .guard$active
-
 .guard_block <- function(event, target) {
 	g <- .guard$active
 	if (!is.null(g)) {
