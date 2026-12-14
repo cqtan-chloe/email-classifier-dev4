@@ -12,6 +12,9 @@
 #       (IS_NOT_EXACTLY_COLS). They hold senders and subjects: owner only, like PRIVATE_* files.
 # NOTE: Every CSV is checked after writing (.check_csv_columns); a row with the wrong number of
 #       columns is logged as ERROR.
+# NOTE: session_info_<dt>.json is written last, after the guard stops (so it is not in the
+#       manifest): git commit, R/library/package versions, locale, command line, arguments and
+#       the input SHA-256s. git missing or not a repo gives NA in "code", not an error.
 # NOTE: Sender rules are learned and saved in PRIVATE_model_<dt>.rds (m$rules) on every run, but
 #       applied to predictions only with --use-rules.
 # NOTE: Without --seed the split uses DEFAULT_SEED, so runs are comparable; it is the seed of the
@@ -54,6 +57,8 @@ LOCK_TIMEOUT <- 1
 EXCEL_CELL_MAX <- 32767L
 EXCEL_CUT_MARK <- " [cut to fit an Excel cell; the .rds file has the whole text]"
 TRAIN_SHARE <- 0.75
+# How split_train_test() divides the labelled emails (recorded in split_<dt>.json).
+SPLIT_METHOD <- "stratified random sampling per primary label; first email of each label always in training"
 # A sender domain counts as automated when at least this share of its emails carries an automated
 # sign (list/bulk headers, noreply-style address): banks and platforms also send from plain addresses.
 AUTOMATED_DOMAIN_SHARE <- 0.5
@@ -70,6 +75,8 @@ FIRST_SENTENCE_PATTERN <- "^.*?[.!?](?=\\s|$)"
 IS_NOT_EXACTLY_COLS <- c("account", "msg_id", "sender", "subject", "labels", "predicted_label", "confidence")
 IS_NOT_EXACTLY_LABEL_SEP <- " | "
 DEFAULT_SEED <- 1072633227L
+# Packages the code calls; their versions go in session_info_<dt>.json.
+USED_PACKAGES <- c("Matrix", "jsonlite", "digest", "xml2")
 LOCK_POLL <- 0.05
 
 # Folder of this file: from source() when sourced, else from Rscript's --file argument.
@@ -276,10 +283,17 @@ predict_to_csv <- function(emails, path, seed = DEFAULT_SEED, use_rules = FALSE)
 	n_test_labels <- length(unique(lab[!is_train]))
 	split_path <- .out_path(path, "split", "json")
 	guard_note_write(split_path)
+	rk <- RNGkind() # generator, normal, sample: the split uses the generator and sample.int
 	writeLines(jsonlite::toJSON(list(
-		seed = seed, train_share = TRAIN_SHARE, rng_kind = RNGkind(), r_version = R.version.string,
-		emails_in = length(keep), excluded = nrow(excluded), used = nrow(emails), train = nrow(train), test = nrow(test),
-		labels = length(unique(lab)), labels_in_test = n_test_labels, use_rules = use_rules
+		split = list(
+			method = SPLIT_METHOD, train_share = TRAIN_SHARE, seed = seed,
+			rng_kind = list(generator = rk[1L], normal = rk[2L], sample = rk[3L]),
+			rng_used_by_split = "generator + sample (sample.int)", r_version = R.version.string
+		),
+		counts = list(
+			emails_in = length(keep), excluded = nrow(excluded), used = nrow(emails), train = nrow(train),
+			test = nrow(test), labels = length(unique(lab)), labels_in_test = n_test_labels
+		)
 	), auto_unbox = TRUE, pretty = 2), split_path)
 	log_info(sprintf(
 		"Left out %d of %d emails without a user label (listed in %s)", nrow(excluded), length(keep), basename(ex_path)
@@ -428,6 +442,113 @@ USAGE <- "usage: emailclf [-h] [--out-dir OUT_DIR] [--seed SEED] [--use-rules] i
 	2L
 }
 
+# The argument values the run used, after defaults are filled in.
+.args_record <- function(args, started) {
+	list(
+		input = args$input,
+		input_full_path = normalizePath(args$input, winslash = "/", mustWork = FALSE),
+		out_dir = args$out_dir,
+		seed = args$seed,
+		use_rules = args$use_rules,
+		started = format(started, "%Y-%m-%d %H:%M:%S %Z"),
+		working_dir = normalizePath(getwd(), winslash = "/")
+	)
+}
+
+# Writes a JSON record; a write error is logged as a WARNING and the run goes on.
+.write_record <- function(x, path, what) {
+	tryCatch(
+		{
+			dir.create(dirname(path), recursive = TRUE, showWarnings = FALSE)
+			writeLines(jsonlite::toJSON(x, auto_unbox = TRUE, pretty = 2, null = "null", na = "null"), path, useBytes = TRUE)
+			log_info(sprintf("%s saved in %s", what, basename(path)))
+		},
+		error = function(e) log_info(sprintf("Could not save the %s in %s: %s", tolower(what), basename(path), conditionMessage(e)), "WARNING")
+	)
+	invisible(path)
+}
+
+# The command line as one string: Rscript, the script as given with --file=, then the arguments.
+# Parts holding a space or a quote are quoted, so the string can be pasted back into a shell.
+.command_line <- function(argv) {
+	q <- function(x) ifelse(grepl("[[:space:]\"]", x) | !nzchar(x), paste0("\"", gsub("\"", "\\\"", x, fixed = TRUE), "\""), x)
+	rscript <- normalizePath(file.path(R.home(), "bin", "Rscript.exe"), winslash = "/", mustWork = FALSE)
+	if (.Platform$OS.type != "windows") rscript <- file.path(R.home("bin"), "Rscript")
+	script <- sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))
+	paste(q(c(rscript, gsub("\\", "/", script[seq_len(min(1L, length(script)))], fixed = TRUE), argv)), collapse = " ")
+}
+
+# Git commit of the code and how many files differ from it; NA when git or the repo is missing.
+.git_state <- function(dir) {
+	git <- function(...) {
+		r <- tryCatch(suppressWarnings(system2("git", c("-C", shQuote(dir), ...), stdout = TRUE, stderr = FALSE)), error = function(e) NULL)
+		if (is.null(r) || !is.null(attr(r, "status"))) NULL else r
+	}
+	commit <- git("rev-parse", "HEAD")
+	dirty <- if (is.null(commit)) NULL else git("status", "--porcelain")
+	n <- if (is.null(commit)) NA_integer_ else length(dirty)
+	list(
+		git_commit = if (is.null(commit)) NA_character_ else commit[1L],
+		git_uncommitted_changes = if (is.na(n)) NA else n > 0L,
+		git_uncommitted_files = n
+	)
+}
+
+# "LC_COLLATE=x;LC_CTYPE=y;..." as named fields; a single-value locale such as "C" is kept as "all".
+.locale_fields <- function(loc) {
+	parts <- strsplit(loc, ";", fixed = TRUE)[[1L]]
+	if (!length(parts) || !all(grepl("=", parts, fixed = TRUE))) {
+		return(list(all = loc))
+	}
+	stats::setNames(as.list(sub("^[^=]*=", "", parts)), sub("=.*$", "", parts))
+}
+
+.pkg_versions <- function(pkgs) {
+	# The version as the package states it (packageVersion() would turn "1.6-5" into "1.6.5").
+	ver <- function(p) if (requireNamespace(p, quietly = TRUE)) utils::packageDescription(p, fields = "Version") else NA_character_
+	stats::setNames(lapply(pkgs, ver), pkgs)
+}
+
+# Everything needed to reproduce a run: code commit, R and library versions, locale, time zone,
+# packages, the command line and argument values, and the SHA-256 of each input mbox.
+.session_info <- function(stamp, argv, args, started, g) {
+	s <- utils::sessionInfo()
+	ext <- extSoftVersion()
+	libxml2 <- tryCatch(as.character(utils::getFromNamespace("libxml2_version", "xml2")()), error = function(e) NA_character_)
+	loaded <- names(s$loadedOnly)
+	deps <- setdiff(loaded, USED_PACKAGES)
+	infile <- function(f) list(file = gsub("\\", "/", f, fixed = TRUE), sha256 = unname(g$hash_before[f]))
+	infiles <- if (is.null(g)) list() else lapply(g$inputs, infile)
+	list(
+		run = list(stamp = stamp),
+		code = .git_state(dirname(.script_dir())),
+		r = list(
+			version = R.version.string, platform = s$platform, running = s$running,
+			home = normalizePath(R.home(), winslash = "/", mustWork = FALSE)
+		),
+		math_libraries = list(
+			matprod = s$matprod,
+			blas = if (nzchar(s$BLAS)) s$BLAS else "R's built-in reference BLAS",
+			lapack = if (nzchar(s$LAPACK)) s$LAPACK else "R's built-in LAPACK",
+			lapack_version = La_version()
+		),
+		external_libraries = list(
+			libxml2 = libxml2, pcre = ext[["PCRE"]], icu = ext[["ICU"]], iconv = ext[["iconv"]],
+			zlib = ext[["zlib"]], bzlib = ext[["bzlib"]], xz = ext[["xz"]], tre = ext[["TRE"]]
+		),
+		locale = .locale_fields(s$locale),
+		time_zone = list(tzone = s$tzone, tzcode_type = s$tzcode_type),
+		packages = list(
+			attached_base = s$basePkgs,
+			used_by_code = .pkg_versions(USED_PACKAGES),
+			loaded_as_dependencies = stats::setNames(lapply(s$loadedOnly[deps], function(p) p$Version), deps)
+		),
+		command_line = .command_line(argv),
+		input_args = .args_record(args, started),
+		infiles = infiles
+	)
+}
+
 main <- function(argv = commandArgs(TRUE)) {
 	args <- .parse_args(argv)
 	if (!is.null(args$exit)) {
@@ -437,7 +558,9 @@ main <- function(argv = commandArgs(TRUE)) {
 		return(.usage_error(args$error))
 	}
 	out <- args$out_dir
-	stamp <- format(Sys.time(), "%Y%m%d_%H%M%S")
+	started <- Sys.time()
+	stamp <- format(started, "%Y%m%d_%H%M%S")
+	session_path <- file.path(out, sprintf("session_info_%s.json", stamp))
 	guard_enter()
 	g <- tryCatch(
 		{
@@ -453,7 +576,10 @@ main <- function(argv = commandArgs(TRUE)) {
 		# An unexpected error (e.g. out of memory) still records the safety check before stopping.
 		error = function(e) {
 			g <- guard_exit()
-			if (!is.null(g) && dir.exists(out)) guard_write_manifest(g, file.path(out, sprintf("io_manifest_%s.json", stamp)))
+			if (!is.null(g) && dir.exists(out)) {
+				guard_write_manifest(g, file.path(out, sprintf("io_manifest_%s.json", stamp)))
+				.write_record(.session_info(stamp, argv, args, started, g), session_path, "Session info")
+			}
 			stop(e)
 		}
 	)
@@ -462,6 +588,7 @@ main <- function(argv = commandArgs(TRUE)) {
 	}
 	manifest <- file.path(out, sprintf("io_manifest_%s.json", stamp))
 	guard_write_manifest(g, manifest)
+	.write_record(.session_info(stamp, argv, args, started, g), session_path, "Session info")
 	if (!guard_mail_unchanged(g) || length(g$network_attempts)) {
 		cat("WARNING: safety check failed, see ", .show_path(manifest), "\n", sep = "", file = stderr())
 		return(4L)
