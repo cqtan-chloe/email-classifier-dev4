@@ -61,13 +61,16 @@ guard_enter <- function(inputs = character()) {
 }
 
 # Hash further input files now; they are hashed again when the guard ends.
-guard_add_inputs <- function(paths) {
+# hashes: SHA-256 already taken at the start of the run (same order as paths), so the mail is not
+# read twice; a missing one is taken here.
+guard_add_inputs <- function(paths, hashes = NULL) {
 	g <- .guard$active
-	for (p in paths) {
-		full <- normalizePath(p, winslash = "\\", mustWork = TRUE)
+	for (i in seq_along(paths)) {
+		full <- normalizePath(paths[[i]], winslash = "\\", mustWork = TRUE)
 		if (!(full %in% g$inputs)) {
 			g$inputs <- c(g$inputs, full)
-			g$hash_before[full] <- sha256_file(full)
+			h <- if (i <= length(hashes)) unname(hashes[[i]]) else NA_character_
+			g$hash_before[full] <- if (is.na(h) || !nzchar(h)) sha256_file(full) else h
 		}
 	}
 	invisible(g)

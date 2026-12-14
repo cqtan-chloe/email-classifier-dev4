@@ -24,9 +24,10 @@
 #       the result line, and a start and a finished line (exit code, seconds), even on an error.
 #       It is opened before the guard starts, so it is not in io_manifest. Bad arguments stop the
 #       run before the output folder is known, so they leave no log.
-# NOTE: session_info_<dt>.json is written last, after the guard stops (so it is not in the
-#       manifest): git commit, R/library/package versions, locale, command line, arguments and
-#       the input SHA-256s. git missing or not a repo gives NA in "code", not an error.
+# NOTE: session_info_<dt>.json is the first file a run writes, before the guard starts (so it is
+#       not in the manifest): git commit, R/library/package versions, locale, command line,
+#       arguments and the input SHA-256s, which are reused as the guard's "before" hashes.
+#       git missing or not a repo gives NA in "code", not an error.
 # NOTE: Sender rules are learned and saved in PRIVATE_model_<dt>.rds (m$rules) on every run, but
 #       applied to predictions only with --use-rules.
 # NOTE: Without --seed the split uses DEFAULT_SEED, so runs are comparable; it is the seed of the
@@ -573,16 +574,26 @@ USAGE <- "usage: emailclf [-h] [--out-dir OUT_DIR] [--seed SEED] [--use-rules] i
 	stats::setNames(lapply(pkgs, ver), pkgs)
 }
 
+# SHA-256 of each mbox the input names, by path; none when the input is not usable (the run then
+# stops with its usual input error after session_info is written).
+.input_hashes <- function(input) {
+	files <- tryCatch(input_files(input), error = function(e) character())
+	stats::setNames(vapply(files, sha256_file, ""), files)
+}
+
 # Everything needed to reproduce a run: code commit, R and library versions, locale, time zone,
 # packages, the command line and argument values, and the SHA-256 of each input mbox.
-.session_info <- function(stamp, argv, args, started, g) {
+# hashes: SHA-256 of each input mbox, named by path (.input_hashes).
+.session_info <- function(stamp, argv, args, started, hashes) {
+	# Loading the used packages first lists their dependencies too, as a finished run would.
+	used <- .pkg_versions(USED_PACKAGES)
 	s <- utils::sessionInfo()
 	ext <- extSoftVersion()
 	libxml2 <- tryCatch(as.character(utils::getFromNamespace("libxml2_version", "xml2")()), error = function(e) NA_character_)
 	loaded <- names(s$loadedOnly)
 	deps <- setdiff(loaded, USED_PACKAGES)
-	infile <- function(f) list(file = gsub("\\", "/", f, fixed = TRUE), sha256 = unname(g$hash_before[f]))
-	infiles <- if (is.null(g)) list() else lapply(g$inputs, infile)
+	infile <- function(f) list(file = normalizePath(f, winslash = "/", mustWork = FALSE), sha256 = unname(hashes[[f]]))
+	infiles <- lapply(names(hashes), infile)
 	list(
 		run = list(stamp = stamp),
 		code = .git_state(dirname(.script_dir())),
@@ -604,7 +615,7 @@ USAGE <- "usage: emailclf [-h] [--out-dir OUT_DIR] [--seed SEED] [--use-rules] i
 		time_zone = list(tzone = s$tzone, tzcode_type = s$tzcode_type),
 		packages = list(
 			attached_base = s$basePkgs,
-			used_by_code = .pkg_versions(USED_PACKAGES),
+			used_by_code = used,
 			loaded_as_dependencies = stats::setNames(lapply(s$loadedOnly[deps], function(p) p$Version), deps)
 		),
 		command_line = .command_line(argv),
@@ -631,6 +642,12 @@ main <- function(argv = commandArgs(TRUE)) {
 	out <- args$out_dir
 	started <- Sys.time()
 	stamp <- format(started, "%Y%m%d_%H%M%S")
+	log_info(paste("Run started:", .command_line(argv)))
+	# session_info is the run's first file, so even a run that fails later says what it ran on.
+	hashes <- .input_hashes(args$input)
+	.write_record(
+		.session_info(stamp, argv, args, started, hashes), file.path(out, sprintf("session_info_%s.json", stamp)), "Session info"
+	)
 	.log_open(file.path(out, sprintf("c_logs_run_%s.txt", stamp)))
 	status <- "stopped by an error"
 	on.exit(
@@ -641,8 +658,7 @@ main <- function(argv = commandArgs(TRUE)) {
 		},
 		add = TRUE
 	)
-	log_info(paste("Run started:", .command_line(argv)))
-	code <- .main_run(argv, args, out, stamp, started)
+	code <- .main_run(args, out, stamp, hashes)
 	status <- sprintf("exit code %d", code)
 	code
 }
@@ -662,13 +678,12 @@ main <- function(argv = commandArgs(TRUE)) {
 	if (!isTRUE(ok)) log_info(sprintf("Could not open the run log %s; messages go to the screen only", path), "WARNING")
 }
 
-.main_run <- function(argv, args, out, stamp, started) {
-	session_path <- file.path(out, sprintf("session_info_%s.json", stamp))
+.main_run <- function(args, out, stamp, hashes) {
 	guard_enter()
 	g <- tryCatch(
 		{
 			mboxes <- input_files(args$input)
-			guard_add_inputs(mboxes)
+			guard_add_inputs(mboxes, hashes)
 			code <- .run(mboxes, out, file.path(out, sprintf("predictions_%s.csv", stamp)), args$seed, args$use_rules)
 			guard_exit()
 		},
@@ -680,10 +695,7 @@ main <- function(argv = commandArgs(TRUE)) {
 		error = function(e) {
 			log_info(paste("Run stopped:", conditionMessage(e)), "ERROR")
 			g <- guard_exit()
-			if (!is.null(g) && dir.exists(out)) {
-				guard_write_manifest(g, file.path(out, sprintf("io_manifest_%s.json", stamp)))
-				.write_record(.session_info(stamp, argv, args, started, g), session_path, "Session info")
-			}
+			if (!is.null(g) && dir.exists(out)) guard_write_manifest(g, file.path(out, sprintf("io_manifest_%s.json", stamp)))
 			stop(e)
 		}
 	)
@@ -692,7 +704,6 @@ main <- function(argv = commandArgs(TRUE)) {
 	}
 	manifest <- file.path(out, sprintf("io_manifest_%s.json", stamp))
 	guard_write_manifest(g, manifest)
-	.write_record(.session_info(stamp, argv, args, started, g), session_path, "Session info")
 	if (!guard_mail_unchanged(g) || length(g$network_attempts)) {
 		log_info(paste("Safety check failed, see", .show_path(manifest)), "WARNING")
 		return(4L)
