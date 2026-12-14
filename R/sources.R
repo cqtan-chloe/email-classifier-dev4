@@ -19,7 +19,8 @@
 # GOTCHA: Python crashes the whole run on an encoded word with bad base64 (HeaderParseError
 #         is not caught). This port skips that message instead (logged as HeaderParseError).
 # NOTE: Some senders put HTML in the text/plain part; .html_text() keeps only its visible text
-#       (xml2 parser, network off). Mail whose text is only in a text/html part still has no body.
+#       (xml2 parser, network off). The text/html part is preferred over text/plain for every
+#       sender; text/plain is used only when the HTML part is missing or has no visible text.
 # NOTE: Messages are read line by line in chunks, so memory stays small for 1.5 GB files.
 #       Lines end at LF or CRLF (readLines); a lone CR inside a body also ends a line.
 # ===========================================
@@ -28,9 +29,33 @@ MBOX_SUFFIX <- ".mbox"
 LIST_SUFFIX <- ".txt"
 READ_CHUNK <- 100000L
 # Signs that a plain-text body holds HTML: a known tag, or a character entity such as &amp;.
-HTML_TAG_PATTERN <- paste0(
-	"<(html|head|body|div|p|br|hr|table|thead|tbody|td|th|tr|span|a|img|font|style|script|meta|center|",
-	"b|i|u|em|strong|ul|ol|li|h[1-6]|blockquote)\\b[^>]*>"
+HTML_TAG_NAMES <- paste0(
+	"(html|head|body|div|p|br|hr|table|thead|tbody|td|th|tr|span|a|img|font|style|script|meta|center|",
+	"b|i|u|em|strong|ul|ol|li|h[1-6]|blockquote)"
+)
+HTML_TAG_PATTERN <- paste0("<", HTML_TAG_NAMES, "\\b[^>]*>")
+# Opening or closing tag left in extracted text (e.g. HTML shown as text inside the HTML).
+HTML_ANY_TAG_PATTERN <- paste0("</?", HTML_TAG_NAMES, "\\b[^<>]*>")
+# Data tables (a table with a row of 2+ non-blank cells): cells joined by TABLE_CELL_SEP, rows by
+# TABLE_ROW_SEP. The pipe is rare in mail text, and Excel neither splits on it by default nor reads
+# it as a formula, date or number. Layout tables (one cell per row) are joined by spaces only,
+# else every line of a templated email would be pipe-separated.
+TABLE_CELL_SEP <- " "
+TABLE_ROW_SEP <- " | "
+# Block-level tags; text on either side of them is kept apart (see .space_tags).
+BLOCK_TAG_PATTERN <- "(</?(p|div|li|ul|ol|h[1-6]|tr|td|th|table|thead|tbody|tfoot|blockquote|center|hr|br)\\b[^>]*>)"
+# Web address with a query or fragment; group 1 is the address without it.
+URL_QUERY_PATTERN <- "((?:https?|ftp)://[^\\s?#]*|www\\.[^\\s?#]*)[?#]\\S*"
+# A part body without a transfer-encoding header that is base64 anyway: only base64 lines.
+BASE64_LINE_PATTERN <- "^[ \\t]*[A-Za-z0-9+/]+={0,2}[ \\t]*$"
+BASE64_MIN_CHARS <- 24L
+BASE64_MIN_PRINTABLE <- 0.95
+# Signs that an email was sent by a system, not typed by a person (see .is_automated).
+AUTOMATED_HEADERS <- c("list-id", "list-unsubscribe", "feedback-id", "x-auto-response-suppress")
+AUTOMATED_SENDER_PATTERN <- paste0(
+	"^(no-?reply|do-?not-?reply|notifications?|notify|alerts?|mailer-daemon|postmaster|bounces?|",
+	"news(letter)?s?|updates?|e-?statements?|statements?|receipts?|billing|invoices?|info|service|",
+	"support|marketing|promotions?)([._+-].*)?$"
 )
 HTML_ENTITY_PATTERN <- "&(#[0-9]{1,7}|#x[0-9a-f]{1,6}|[a-z][a-z0-9]{1,31});"
 # Takeout system labels; user labels are everything else.
@@ -342,11 +367,12 @@ input_files <- function(path) {
 # If the parser fails, the text is kept as it is.
 # WARNING: Pass raw bytes to read_html(): a character string that looks like a URL or a file path
 #          is fetched or opened instead of parsed.
-.html_text <- function(text) {
-	tags <- grepl(HTML_TAG_PATTERN, text, ignore.case = TRUE, perl = TRUE)
+# force = TRUE: the text came from a text/html part, so it is parsed even without a known tag.
+.html_text <- function(text, force = FALSE) {
+	tags <- force | grepl(HTML_TAG_PATTERN, text, ignore.case = TRUE, perl = TRUE)
 	is_html <- tags | grepl(HTML_ENTITY_PATTERN, text, ignore.case = TRUE, perl = TRUE)
 	for (k in which(is_html)) {
-		src <- if (tags[k]) gsub("<", " <", text[k], fixed = TRUE) else gsub("<", "&lt;", text[k], fixed = TRUE)
+		src <- if (tags[k]) .space_tags(text[k]) else gsub("<", "&lt;", text[k], fixed = TRUE)
 		out <- .visible_text(src)
 		if (is.null(out)) out <- .visible_text(.drop_broken_tags(src))
 		if (!is.null(out)) text[k] <- out
@@ -360,10 +386,52 @@ input_files <- function(path) {
 			doc <- xml2::read_html(charToRaw(enc2utf8(src)), encoding = "UTF-8",
 				options = c("RECOVER", "NOERROR", "NOWARNING", "NONET", "NOBLANKS"))
 			xml2::xml_remove(xml2::xml_find_all(doc, "//script | //style | //head | //noscript | //comment()"))
+			.flatten_tables(doc)
 			xml2::xml_text(doc)
 		},
 		error = function(e) NULL
 	)
+}
+
+# Each table becomes one line (see TABLE_ROW_SEP). Inner tables go first, so a nested table
+# ends up inside its outer cell.
+.flatten_tables <- function(doc) {
+	tables <- xml2::xml_find_all(doc, "//table")
+	if (!length(tables)) {
+		return(invisible(NULL))
+	}
+	depth <- lengths(xml2::xml_find_all(tables, "ancestor::table", flatten = FALSE))
+	for (tbl in tables[order(-depth)]) {
+		rows <- lapply(xml2::xml_find_all(tbl, "./tr | ./thead/tr | ./tbody/tr | ./tfoot/tr"), function(tr) {
+			cells <- .collapse(xml2::xml_text(xml2::xml_find_all(tr, "./td | ./th")))
+			cells[nzchar(cells)]
+		})
+		rows <- rows[lengths(rows) > 0L]
+		line <- if (any(lengths(rows) > 1L)) {
+			paste(vapply(rows, paste, "", collapse = TABLE_CELL_SEP), collapse = TABLE_ROW_SEP)
+		} else {
+			paste(unlist(rows), collapse = " ")
+		}
+		# xml_text<- only replaces the first text child, so the children are removed first
+		xml2::xml_remove(xml2::xml_contents(tbl))
+		xml2::xml_text(tbl) <- paste0(" ", line, " ")
+	}
+	invisible(NULL)
+}
+
+# A space between adjacent tags and around block tags, so elements and blocks do not run together
+# ("11 Aug</span><span>15:46"). Inline tags next to text get none: "link</a>, and" stays
+# "link, and" and "S<b>GD</b>" stays "SGD" (as in investigate1/dbs_body_text.R).
+.space_tags <- function(text) {
+	s <- gsub(">(?=<)", "> ", text, perl = TRUE)
+	gsub(BLOCK_TAG_PATTERN, " \\1 ", s, ignore.case = TRUE, perl = TRUE)
+}
+
+# Final body text: visible text only, no HTML tags, one line, web addresses without query.
+.body_text <- function(text, html = FALSE) {
+	s <- .html_text(text, force = html)
+	s <- gsub(HTML_ANY_TAG_PATTERN, " ", s, ignore.case = TRUE, perl = TRUE)
+	gsub(URL_QUERY_PATTERN, "\\1", .collapse(s), perl = TRUE)
 }
 
 # libxml2 fails ("Memory allocation failed") when the text ends inside a tag, e.g. after an
@@ -577,7 +645,8 @@ parse_gmail_labels <- function(value, system = FALSE) {
 }
 
 # First text/plain part without a filename, walking parts depth-first like Message.walk().
-.find_plain <- function(part, default_type = "text/plain") {
+# First non-attachment part of type `want` (depth first); delivery reports count as text/plain.
+.find_part <- function(part, want = "text/plain", default_type = "text/plain") {
 	ct <- .content_type(part, default_type)
 	main <- sub("/.*$", "", ct)
 	if (main == "multipart") {
@@ -585,7 +654,7 @@ parse_gmail_labels <- function(value, system = FALSE) {
 		if (!is.na(boundary)) {
 			child_default <- if (ct == "multipart/digest") "message/rfc822" else "text/plain"
 			for (sub_lines in .split_multipart(part$body, boundary)) {
-				hit <- .find_plain(.parse_part(sub_lines), child_default)
+				hit <- .find_part(.parse_part(sub_lines), want, child_default)
 				if (!is.null(hit)) {
 					return(hit)
 				}
@@ -593,7 +662,7 @@ parse_gmail_labels <- function(value, system = FALSE) {
 			return(NULL)
 		}
 	} else if (main == "message") {
-		if (ct == "message/delivery-status") {
+		if (ct == "message/delivery-status" && want == "text/plain") {
 			blocks <- split(part$body, cumsum(!nzchar(part$body)))
 			for (b in blocks) {
 				b <- b[nzchar(b)]
@@ -603,9 +672,9 @@ parse_gmail_labels <- function(value, system = FALSE) {
 			}
 			return(NULL)
 		}
-		return(.find_plain(.parse_part(part$body)))
+		return(.find_part(.parse_part(part$body), want))
 	}
-	if (ct == "text/plain" && !.has_filename(part)) list(part = part, type = ct) else NULL
+	if (ct == want && !.has_filename(part)) list(part = part, type = ct) else NULL
 }
 
 # Message.get_payload(decode=True) for a non-multipart part, as raw bytes.
@@ -620,11 +689,61 @@ parse_gmail_labels <- function(value, system = FALSE) {
 		b <- .b64_decode(gsub("\n", "", text, fixed = TRUE), need_padding = FALSE)
 		return(if (is.null(b)) charToRaw(text) else b)
 	}
-	charToRaw(text)
+	b <- .unlabelled_base64(part$body)
+	if (is.null(b)) charToRaw(text) else b
+}
+
+# Decoded bytes of a body that is base64 although no header says so; NULL unless the body is
+# only base64 lines and decodes to valid UTF-8 text that is mostly printable.
+# GOTCHA: body lines may hold raw non-UTF-8 bytes; nchar() and character-mode regex fail on them
+#         (this once dropped 1,277 emails), so lines are checked byte-wise before anything else.
+.unlabelled_base64 <- function(lines) {
+	lines <- lines[grepl("[^ \t]", lines, useBytes = TRUE)]
+	if (!length(lines) || !all(grepl(BASE64_LINE_PATTERN, lines, useBytes = TRUE))) {
+		return(NULL)
+	}
+	data <- gsub("[ \t]", "", paste(lines, collapse = ""), useBytes = TRUE)
+	if (nchar(data, type = "bytes") < BASE64_MIN_CHARS || nchar(data, type = "bytes") %% 4L) {
+		return(NULL)
+	}
+	b <- .b64_decode(data)
+	if (is.null(b) || !length(b) || any(b == as.raw(0L))) {
+		return(NULL)
+	}
+	s <- rawToChar(b)
+	if (!validUTF8(s)) {
+		return(NULL)
+	}
+	u <- utf8ToInt(s)
+	if (mean(u >= 32L | u %in% c(9L, 10L, 13L)) < BASE64_MIN_PRINTABLE) NULL else b
+}
+
+# Visible text of the text/html part (header, message and footer, as a reader sees it); the
+# text/plain part only when there is no HTML part or it has no visible text. Many senders put
+# a shortened or empty text/plain part next to the full HTML (as in investigate1/email_all_text.R).
+# TRUE for mail sent by a system: a mailing-list or bulk header, Auto-Submitted other than "no",
+# Precedence bulk/list/junk, or a sender address such as noreply@ or alerts@.
+.is_automated <- function(msg, from) {
+	h <- vapply(AUTOMATED_HEADERS, function(n) .header(msg, n), "")
+	if (any(!is.na(h) & nzchar(trimws(h)))) {
+		return(TRUE)
+	}
+	auto <- tolower(trimws(.ascii(.header(msg, "auto-submitted"))))
+	prec <- tolower(trimws(.ascii(.header(msg, "precedence"))))
+	if ((!is.na(auto) && nzchar(auto) && auto != "no") || (!is.na(prec) && prec %in% c("bulk", "list", "junk"))) {
+		return(TRUE)
+	}
+	local <- sub("@.*$", "", tolower(parse_addr(from)[2L]))
+	grepl(AUTOMATED_SENDER_PATTERN, local, perl = TRUE)
 }
 
 .plain_text <- function(msg) {
-	hit <- .find_plain(msg)
+	s <- .body_text(.part_text(.find_part(msg, "text/html")), html = TRUE)
+	if (!nzchar(s)) s <- .body_text(.part_text(.find_part(msg, "text/plain")))
+	s
+}
+
+.part_text <- function(hit) {
 	if (is.null(hit)) {
 		return("")
 	}
@@ -651,11 +770,12 @@ parse_gmail_labels <- function(value, system = FALSE) {
 				msg_id = if (nzchar(id)) id else fallback_id,
 				sender = .decode(vals[["from"]]),
 				subject = .decode(vals[["subject"]]),
-				body = .collapse(.html_text(body)),
+				body = body,
 				list_id = .decode(vals[["list-id"]]),
 				labels = list(parse_gmail_labels(vals[["x-gmail-labels"]])),
 				all_labels = list(parse_gmail_labels(vals[["x-gmail-labels"]], system = TRUE)),
-				date = .decode(vals[["date"]])
+				date = .decode(vals[["date"]]),
+				automated = .is_automated(msg, .decode(vals[["from"]]))
 			))
 		},
 		emailclf_header_error = function(e) list(skip = "HeaderParseError"),

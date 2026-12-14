@@ -22,7 +22,8 @@
 SEP <- "/"
 
 new_emails <- function(account = character(), msg_id = character(), sender = character(), subject = character(),
-	body = character(), list_id = character(), labels = list(), date = character(), all_labels = list()) {
+	body = character(), list_id = character(), labels = list(), date = character(), all_labels = list(),
+	automated = logical()) {
 	n <- length(account)
 	fill <- function(x) if (length(x) == n) x else rep_len(if (length(x)) x else "", n)
 	df <- data.frame(
@@ -31,6 +32,7 @@ new_emails <- function(account = character(), msg_id = character(), sender = cha
 	)
 	df$labels <- if (length(labels) == n) labels else rep(list(character()), n)
 	df$all_labels <- if (length(all_labels) == n) all_labels else df$labels
+	df$automated <- if (length(automated) == n) automated else rep(FALSE, n)
 	df
 }
 
