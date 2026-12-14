@@ -22,10 +22,11 @@ Most uncovered lines are rare branches:
 
 ### Reporting
 
-"Reporting" means saving each test run's results in files you can read later, instead of only printing them on screen. Each run of `tests/run_tests.R` writes three files to `..\out4\tests\`, all stamped with the run's date and time:
+"Reporting" means saving each test run's results in files you can read later, instead of only printing them on screen. Each run of `tests/run_tests.R` writes four files to `..\out4\tests\`, all stamped with the run's date and time:
 
 | File | For | Contents |
 |---|---|---|
+| `session_info_<dt>.json` | Reproducing a run | Written first, in the same format as a pipeline run's: git commit, versions of R, its libraries and packages (including `testthat` and `covr`), locale, time zone, the command line, the runner's arguments, and the fingerprints of the edge-case mailboxes in `samples/` |
 | `c_logs_tests_<dt>.txt` | People | **Summary:** when it ran, the git commit, versions, test counts, coverage per file, PASS or FAIL. **Details:** every test with its result and time, full failure messages, and the line numbers no test ran |
 | `tests_<dt>.xml` | CI tools | Results in the standard JUnit format, which tools like GitHub Actions or Jenkins can display |
 | `coverage_<dt>.csv` | Analysis | How many times each line of `R/*.R` was run (`file, line, hits`) |

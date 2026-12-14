@@ -1,6 +1,9 @@
 # ==== MAINTENANCE NOTES - DO NOT DELETE ====
 # NOTE: Runs the testthat tests in tests/testthat, measures which lines of R/*.R they run (covr)
-#       and writes three reports to --out-dir (default ../out4/tests, outside the repo):
+#       and writes four files to --out-dir (default ../out4/tests, outside the repo):
+#         session_info_<dt>.json written first, as in a pipeline run (R/main.R): code, R, libraries,
+#                                packages, command line; input_args are the runner's own; infiles
+#                                are the committed edge-case mailboxes (samples/*.mbox)
 #         c_logs_tests_<dt>.txt  summary first (counts, coverage per file, PASS/FAIL), then details
 #                                (every test, failure messages, uncovered line ranges)
 #         tests_<dt>.xml         JUnit XML, the format CI tools read
@@ -42,11 +45,23 @@ local({
 		quit(status = 2L)
 	}
 
-	stamp <- format(Sys.time(), "%Y%m%d_%H%M%S")
+	started <- Sys.time()
+	stamp <- format(started, "%Y%m%d_%H%M%S")
 	dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
 	report <- function(name, ext) file.path(out_dir, sprintf("%s_%s.%s", name, stamp, ext))
 	options(keep.source = TRUE)
 	source(file.path(root, "R", "main.R"))
+	if (coverage) suppressMessages(loadNamespace("covr"))
+
+	# Written before the tests run, so it is not counted as covered. Reuses the pipeline's record;
+	# its input_args (made for main.R's arguments) are replaced with the runner's own.
+	samples <- list.files(file.path(root, "samples"), "\\.mbox$", full.names = TRUE)
+	info <- .session_info(stamp, argv, list(input = ""), started, stats::setNames(vapply(samples, sha256_file, ""), samples))
+	info$input_args <- list(
+		out_dir = normalizePath(out_dir, winslash = "/"), coverage = coverage,
+		started = format(started, "%Y-%m-%d %H:%M:%S %Z"), working_dir = normalizePath(getwd(), winslash = "/")
+	)
+	.write_record(info, report("session_info", "json"), "Session info")
 
 	# covr runs test files, not code: this one runs the whole testthat folder and hands back its results.
 	results_env <- new.env()
@@ -60,7 +75,6 @@ local({
 		),
 		deparse(file.path(root, "tests", "testthat")), deparse(report("tests", "xml"))
 	), driver)
-	started <- Sys.time()
 	cov <- if (coverage) covr::environment_coverage(globalenv(), test_files = driver) else sys.source(driver, envir = new.env())
 	took <- as.numeric(difftime(Sys.time(), started, units = "secs"))
 	# Cleaned up here, not with on.exit(): quit() below does not run on.exit handlers.
