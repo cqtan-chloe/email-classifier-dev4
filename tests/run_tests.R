@@ -1,6 +1,6 @@
 # ==== MAINTENANCE NOTES - DO NOT DELETE ====
 # NOTE: Runs the testthat tests in tests/testthat, measures which lines of R/*.R they run (covr)
-#       and writes four files to --out-dir (default ../out4/tests, outside the repo):
+#       and writes four files to --out-dir (default ../out4/<dt>_run-tests, outside the repo):
 #         session_info_<dt>.json written first, as in a pipeline run (R/main.R): code, R, libraries,
 #                                packages, command line; input_args are the runner's own; infiles
 #                                are the committed edge-case mailboxes (samples/*.mbox)
@@ -9,7 +9,9 @@
 #                                messages, counts, coverage per file with the lines not run, result
 #         tests_<dt>.xml         JUnit XML, the format CI tools read
 #         coverage_<dt>.csv      hits per line of R/*.R
-#       Usage: Rscript tests/run_tests.R [--out-dir DIR] [--no-coverage]
+#       Usage: Rscript tests/run_tests.R [--out-dir DIR] [--no-coverage] [--filter NAME]
+#       --filter runs only the test files whose name matches NAME (test-NAME.R), e.g. --filter edge-cases;
+#       the default folder is then ../out4/<dt>_run-tests_NAME. Coverage counts only the tests run.
 # NOTE: Exit code 0 when every test passes, 1 when a test fails or errors, 2 for bad arguments or
 #       missing packages (testthat, covr).
 # GOTCHA: The runner's own code stays inside local(): covr instruments every function in the global
@@ -20,16 +22,20 @@
 # ===========================================
 
 local({
-	usage <- "usage: Rscript tests/run_tests.R [--out-dir DIR] [--no-coverage]"
+	usage <- "usage: Rscript tests/run_tests.R [--out-dir DIR] [--no-coverage] [--filter NAME]"
 	script <- sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))
 	root <- dirname(dirname(normalizePath(if (length(script)) script[1L] else "tests/run_tests.R", winslash = "/")))
-	out_dir <- file.path(dirname(root), "out4", "tests")
+	out_dir <- NULL
 	coverage <- TRUE
+	filter <- NULL
 	argv <- commandArgs(TRUE)
 	i <- 1L
 	while (i <= length(argv)) {
 		if (argv[i] == "--out-dir" && i < length(argv)) {
 			out_dir <- argv[i + 1L]
+			i <- i + 1L
+		} else if (argv[i] == "--filter" && i < length(argv) && nzchar(argv[i + 1L])) {
+			filter <- argv[i + 1L]
 			i <- i + 1L
 		} else if (argv[i] == "--no-coverage") {
 			coverage <- FALSE
@@ -48,6 +54,11 @@ local({
 
 	started <- Sys.time()
 	stamp <- format(started, "%Y%m%d_%H%M%S")
+	if (is.null(out_dir)) {
+		# The filter is part of the folder name, so characters a folder name cannot hold become "_".
+		tag <- if (is.null(filter)) "" else paste0("_", gsub("[^A-Za-z0-9._-]", "_", filter))
+		out_dir <- file.path(dirname(root), "out4", paste0(stamp, "_run-tests", tag))
+	}
 	dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
 	report <- function(name, ext) file.path(out_dir, sprintf("%s_%s.%s", name, stamp, ext))
 	options(keep.source = TRUE)
@@ -67,13 +78,14 @@ local({
 		"R %s, testthat %s%s", getRversion(), utils::packageVersion("testthat"),
 		if (coverage) paste(", covr", utils::packageVersion("covr")) else ""
 	))
+	if (!is.null(filter)) log_info(sprintf("Only the test files matching \"%s\" are run", filter))
 
 	# Written before the tests run, so it is not counted as covered. Reuses the pipeline's record;
 	# its input_args (made for main.R's arguments) are replaced with the runner's own.
 	samples <- list.files(file.path(root, "samples"), "\\.mbox$", full.names = TRUE)
 	info <- .session_info(stamp, argv, list(input = ""), started, stats::setNames(vapply(samples, sha256_file, ""), samples))
 	info$input_args <- list(
-		out_dir = normalizePath(out_dir, winslash = "/"), coverage = coverage,
+		out_dir = normalizePath(out_dir, winslash = "/"), coverage = coverage, filter = filter,
 		started = format(started, "%Y-%m-%d %H:%M:%S %Z"), working_dir = normalizePath(getwd(), winslash = "/")
 	)
 	.write_record(info, report("session_info", "json"), "Session info")
@@ -94,11 +106,11 @@ local({
 	driver <- tempfile("c_tmp_driver_", fileext = ".R")
 	writeLines(sprintf(
 		paste0(
-			".c_test_run$results <- testthat::test_dir(%s, reporter = testthat::MultiReporter$new(list(",
+			".c_test_run$results <- testthat::test_dir(%s, filter = %s, reporter = testthat::MultiReporter$new(list(",
 			"testthat::ProgressReporter$new(show_praise = FALSE), testthat::JunitReporter$new(file = %s))), ",
 			"env = globalenv(), stop_on_failure = FALSE, stop_on_warning = FALSE, load_package = \"none\")"
 		),
-		deparse(file.path(root, "tests", "testthat")), deparse(report("tests", "xml"))
+		deparse(file.path(root, "tests", "testthat")), deparse(filter), deparse(report("tests", "xml"))
 	), driver)
 	cov <- tryCatch(
 		if (coverage) covr::environment_coverage(globalenv(), test_files = driver) else sys.source(driver, envir = new.env()),

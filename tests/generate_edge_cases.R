@@ -10,8 +10,10 @@
 #         byte-for-byte reproducible and edge cases (folded headers) stay exactly as written.
 # GOTCHA: Line ends are CRLF, as Python's mailbox writes them on Windows (os.linesep).
 # NOTE: build() logs a WARNING with the files it wrote (log_simulated in R/main.R).
-# NOTE: Usage: Rscript tests/generate_edge_cases.R [OUT_DIR]   (default: samples/, where the
-#       committed sample mailboxes live; the script itself lives in tests/)
+# NOTE: Usage: Rscript tests/generate_edge_cases.R [OUT_DIR]   (default: ../out4/<dt>_edge_cases,
+#       outside the repo). To update the committed mailboxes: Rscript tests/generate_edge_cases.R samples
+# NOTE: Run from the command line, it writes its log c_logs_edge_cases_<dt>.txt to ../out4/<dt>_edge_cases,
+#       also when the mailboxes go elsewhere: a log in samples/ would be mixed with the committed files.
 # ===========================================
 
 FROM_LINE <- "From sample@example.invalid Thu Jan  1 00:00:00 1970"
@@ -449,5 +451,14 @@ if (sys.nframe() == 0L) {
 	args <- commandArgs(TRUE)
 	here <- dirname(normalizePath(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE)[1L])))
 	source(file.path(dirname(here), "R", "main.R"))
-	for (p in build(if (length(args)) args[1L] else file.path(dirname(here), "samples"))) cat(p, "\n", sep = "")
+	stamp <- format(Sys.time(), "%Y%m%d_%H%M%S")
+	default_dir <- file.path(dirname(dirname(here)), "out4", paste0(stamp, "_edge_cases"))
+	.log$pending <- character()
+	.step("Session starts")
+	log_info(paste("Run started:", .command_line(args)))
+	.log_open(file.path(default_dir, sprintf("c_logs_edge_cases_%s.txt", stamp)))
+	.step("Write the edge-case mailboxes")
+	written <- build(if (length(args)) args[1L] else default_dir)
+	log_info(sprintf("Edge-case mailboxes written: %d; log in %s", length(written), .show_path(default_dir)))
+	.step("Session is completed")
 }

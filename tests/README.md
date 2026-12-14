@@ -22,7 +22,7 @@ Most uncovered lines are rare branches:
 
 ### Reporting
 
-"Reporting" means saving each test run's results in files you can read later, instead of only printing them on screen. Each run of `tests/run_tests.R` writes four files to `..\out4\tests\`, all stamped with the run's date and time:
+"Reporting" means saving each test run's results in files you can read later, instead of only printing them on screen. Each run of `tests/run_tests.R` writes four files to a new folder, `..\out4\<dt>_run-tests\`, all stamped with the run's date and time:
 
 | File | For | Contents |
 |---|---|---|
@@ -46,7 +46,7 @@ A test log looks like this (shortened):
 2026-12-14 18:05:09 STEP    Report the coverage
 2026-12-14 18:05:09 INFO    Coverage: 88.6% of 1345 lines
 2026-12-14 18:05:09 INFO    Coverage of R/model.R: 93.2%; not run: lines 154-155, 228, 236, 255, 267-273
-2026-12-14 18:05:09 INFO    Result: PASS; reports in ...\out4\tests
+2026-12-14 18:05:09 INFO    Result: PASS; reports in ...\out4\20261214_180458_run-tests
 2026-12-14 18:05:09 INFO    Run finished: exit code 0 after 11 s
 2026-12-14 18:05:09 STEP    Session is completed
 ```
@@ -77,6 +77,12 @@ Run these commands from the `email-classifier-dev4` folder.
 
 ```powershell
 & "C:\Program Files\R\R-4.3.3\bin\Rscript.exe" tests/run_tests.R --no-coverage
+```
+
+**Only some test files**, with the same reports (`--filter` matches the name after `test-`; the folder becomes `..\out4\<dt>_run-tests_<name>\`):
+
+```powershell
+& "C:\Program Files\R\R-4.3.3\bin\Rscript.exe" tests/run_tests.R --filter edge-cases
 ```
 
 **Reports in a different folder:**
@@ -189,19 +195,31 @@ Some results describe how the code behaves now, not necessarily how it should; t
 
 Run these from the `email-classifier-dev4` folder.
 
-**Check that the code can parse the edge cases** (edge-case tests only):
+**Check that the code can parse the edge cases** (edge-case tests only). Like a full test run, it writes the log and the other reports, to `..\out4\<dt>_run-tests_edge-cases\`; coverage counts only these tests:
 
 ```powershell
-& "C:\Program Files\R\R-4.3.3\bin\Rscript.exe" -e "testthat::test_dir('tests/testthat', filter = 'edge-cases')"
+& "C:\Program Files\R\R-4.3.3\bin\Rscript.exe" tests/run_tests.R --filter edge-cases
 ```
 
-**Regenerate the mbox inputs** after adding or changing a case in `generate_edge_cases.R`. Until you do, the test that compares them with the generator fails:
+The same check on screen only, with no files written:
+
+```powershell
+& "C:\Program Files\R\R-4.3.3\bin\Rscript.exe" -e "testthat::test_file('tests/testthat/test-edge-cases.R')"
+```
+
+**Generate the mbox inputs to look at them.** By default they go to a new folder, `..\out4\<dt>_edge_cases\`, outside the repo; `samples/` is not touched. That folder also gets the run's log, `c_logs_edge_cases_<dt>.txt`, in the pipeline's log format; the log goes there even when you send the mailboxes to another folder:
 
 ```powershell
 & "C:\Program Files\R\R-4.3.3\bin\Rscript.exe" tests/generate_edge_cases.R
 ```
 
-**Write the mbox inputs somewhere else**, to look at them without touching `samples/`:
+**Update the committed mbox inputs in `samples/`** after adding or changing a case in `generate_edge_cases.R`. Until you do, the test that compares them with the generator fails:
+
+```powershell
+& "C:\Program Files\R\R-4.3.3\bin\Rscript.exe" tests/generate_edge_cases.R samples
+```
+
+**Write the mbox inputs to a folder of your choice:**
 
 ```powershell
 & "C:\Program Files\R\R-4.3.3\bin\Rscript.exe" tests/generate_edge_cases.R C:\some\folder
@@ -217,6 +235,6 @@ To add a case: write the email in `generate_edge_cases.R`, add its expected resu
 | **Used for** | Testing the pipeline: reading, splitting, training, predicting, writing outputs | Checking the parsing: each email is read correctly |
 | **How many** | Any number (`generate(n, seed)`); the tests use up to 200 | Exactly 53: 49 emails and 4 mailbox files |
 | **How emails are built** | From fields (sender, subject, body, labels); the writer makes the headers | Headers and bytes written exactly as given, so the unusual formats survive |
-| **Output** | `.mbox` files in temporary folders, deleted after each test | `samples/sample_account_a.mbox`, `sample_account_b.mbox` and `sample_file_*.mbox`, committed; the tests write copies to a temporary folder |
+| **Output** | `.mbox` files in temporary folders, deleted after each test | `samples/sample_account_a.mbox`, `sample_account_b.mbox` and `sample_file_*.mbox`, committed (written there only when you name `samples`); by hand, by default `..\out4\<dt>_edge_cases\`; the tests write copies to a temporary folder |
 | **How it runs** | Loaded automatically before the tests | Its mailboxes are rebuilt by `test-edge-cases.R`; run it by hand to rewrite the committed files |
 | **Logs** | A WARNING each time it writes a file: "fake data is being simulated", "the files generated is:", then the path | The same WARNING, with the paths of all the files it wrote |
