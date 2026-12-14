@@ -1,0 +1,58 @@
+# ==== MAINTENANCE NOTES - DO NOT DELETE ====
+# NOTE: testthat loads this before the test files. It loads the classifier into the global
+#       environment (as Rscript R/main.R does) and the synthetic-mail generator into the tests.
+# GOTCHA: The code is loaded only if it is not loaded yet: tests/run_tests.R loads it first and
+#         instruments it for coverage, and loading it again here would replace the instrumented
+#         functions with plain ones (coverage 0%).
+# WARNING: Tests use synthetic mail only (tests/synthetic_data.R), never the mail in data\.
+# ===========================================
+
+ROOT <- normalizePath(file.path(testthat::test_path(), "..", ".."), winslash = "/")
+if (!exists("main", envir = globalenv(), inherits = FALSE)) {
+	withr::with_options(list(keep.source = TRUE), source(file.path(ROOT, "R", "main.R")))
+}
+source(file.path(ROOT, "tests", "synthetic_data.R"), local = environment())
+
+# Runs main() and returns its exit code and the lines it wrote to stderr and stdout.
+run_main <- function(...) {
+	code <- NULL
+	stdout <- NULL
+	lines <- utils::capture.output(stdout <- utils::capture.output(code <- main(c(...))), type = "message")
+	list(code = code, lines = lines, stdout = stdout)
+}
+
+# Temporarily replaces a global object (a constant or a function) for the calling test.
+local_global <- function(name, value, frame = parent.frame()) {
+	old <- get(name, envir = globalenv())
+	assign(name, value, envir = globalenv())
+	withr::defer(assign(name, old, envir = globalenv()), envir = frame)
+}
+
+# Writes synthetic mail, one mbox per account (a.mbox, b.mbox), and the .txt list naming them.
+# unlabelled: emails per account written without a user label (they must be left out).
+local_mail <- function(n = 200L, seed = 1L, unlabelled = 0L, frame = parent.frame()) {
+	dir <- withr::local_tempdir("c_tmp_mail_", .local_envir = frame)
+	em <- generate(n, seed)
+	accounts <- unique(em$account)
+	files <- character()
+	for (k in seq_along(accounts)) {
+		f <- file.path(dir, paste0(letters[k], ".mbox"))
+		write_mbox(f, em[em$account == accounts[k], ])
+		if (unlabelled) {
+			extra <- new_emails(
+				account = rep(accounts[k], unlabelled), sender = "Nobody <nobody@example.com>",
+				subject = "No label", body = "This email has no user label."
+			)
+			write_mbox(f, extra)
+		}
+		files <- c(files, f)
+	}
+	list_file <- file.path(dir, "infiles.txt")
+	writeLines(files, list_file)
+	list(dir = dir, list = list_file, files = files, n = nrow(em))
+}
+
+# Files of a run folder without their _<dt> stamp, e.g. "session_info.json".
+stem_names <- function(dir) sub("_[0-9]{8}_[0-9]{6}", "", list.files(dir))
+
+LOG_LINE_PATTERN <- "^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2} (STEP   |INFO   |WARNING|ERROR  ) "

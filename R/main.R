@@ -191,12 +191,28 @@ load_emails <- function(mboxes) {
 }
 
 # Logs an ERROR when a row of a written CSV does not have `n` fields; the run continues.
+# GOTCHA: Rows are found from the bytes, not with count.fields(): that gives NA for every line of a
+#         quoted field that holds a line break (a valid CSV row) and cannot tell it from a quote left
+#         open. Here a newline or comma ends a row or field only outside quotes, i.e. after an even
+#         number of quote characters ("" inside a field counts twice, so it stays even).
 .check_csv_columns <- function(path, n) {
-	counts <- utils::count.fields(path, sep = ",", quote = "\"", comment.char = "", blank.lines.skip = FALSE)
-	bad <- which(is.na(counts) | counts != n)
+	r <- readBin(path, "raw", file.size(path))
+	if (!length(r)) {
+		return(0L)
+	}
+	quotes <- which(r == as.raw(0x22))
+	outside <- function(pos) findInterval(pos, quotes) %% 2L == 0L
+	ends <- which(r == as.raw(0x0a))
+	ends <- ends[outside(ends)]
+	if (!length(ends) || ends[length(ends)] < length(r)) ends <- c(ends, length(r) + 1L)
+	commas <- which(r == as.raw(0x2c))
+	counts <- tabulate(findInterval(commas[outside(commas)], ends) + 1L, length(ends)) + 1L
+	bad <- which(counts != n)
+	# A quote left open swallows the rest of the file into the last row.
+	if (length(quotes) %% 2L) bad <- union(bad, length(counts))
 	if (length(bad)) {
 		log_info(sprintf(
-			"CSV check: %d of %d lines of %s do not have %d columns (first: line %d)",
+			"CSV check: %d of %d rows of %s do not have %d columns (first: row %d)",
 			length(bad), length(counts), basename(path), n, bad[1L]
 		), "ERROR")
 	}

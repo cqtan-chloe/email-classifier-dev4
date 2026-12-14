@@ -108,7 +108,10 @@ guard_exit <- function() {
 	invisible(g)
 }
 
-guard_mail_unchanged <- function(g) identical(g$hash_before[g$inputs], g$hash_after[g$inputs]) && !anyNA(g$hash_after)
+# unname(): with no inputs one side is a named and the other an unnamed empty vector.
+guard_mail_unchanged <- function(g) {
+	identical(unname(g$hash_before[g$inputs]), unname(g$hash_after[g$inputs])) && !anyNA(g$hash_after)
+}
 
 guard_manifest <- function(g) {
 	srt <- function(x) sort(unique(x), method = "radix")
