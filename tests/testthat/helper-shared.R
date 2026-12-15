@@ -37,17 +37,17 @@ local_no_log <- function(frame = parent.frame()) {
 	withr::defer(.log$path <- old, envir = frame)
 }
 
-# Folder for made-up mail. tests/run_tests.R sets the option emailclf.keep_simulated to a folder
-# unless it is run with --delete-simulated: the mail then goes to a new subfolder there and is kept.
-# Without the option (also when testthat is run directly) it is a temporary folder, deleted when
-# the test (or frame) ends.
+# Folder for made-up mail. tests/run_tests.R sets the option emailclf.simulated_dir to its output
+# folder's simulated/: the mail goes to a new subfolder there, and the runner deletes the whole
+# simulated/ folder afterwards if run with --delete-simulated. Without the option (testthat run
+# directly) it is a temporary folder, deleted when the test (or frame) ends.
 local_sim_dir <- function(prefix, frame = parent.frame()) {
-	keep <- getOption("emailclf.keep_simulated")
-	if (is.null(keep)) {
+	root <- getOption("emailclf.simulated_dir")
+	if (is.null(root)) {
 		return(withr::local_tempdir(prefix, .local_envir = frame))
 	}
-	dir.create(keep, recursive = TRUE, showWarnings = FALSE)
-	d <- tempfile(sub("^c_tmp_", "", prefix), keep)
+	dir.create(root, recursive = TRUE, showWarnings = FALSE)
+	d <- tempfile(sub("^c_tmp_", "", prefix), root)
 	dir.create(d)
 	normalizePath(d, winslash = "\\")
 }

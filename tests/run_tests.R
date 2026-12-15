@@ -13,8 +13,8 @@
 #         check_for_data_safety_<dt>.json  the files written, and every made-up mailbox the tests wrote with
 #                                whether it was deleted afterwards (it should be: temporary folders)
 #       Usage: Rscript tests/run_tests.R [--out-dir DIR] [--no-coverage] [--filter NAME] [--delete-simulated] [--fail-on-purpose]
-#       --delete-simulated deletes the made-up mail the tests write (temporary folders). Default (FALSE):
-#       it is kept in <out-dir>/simulated. Either way every file is logged with its full path.
+#       The made-up mail the tests write always goes to <out-dir>/simulated. --delete-simulated deletes that
+#       whole folder after the tests; by default (FALSE) it is left as it is. Every file is logged in full.
 #       --filter runs only the test files whose name matches NAME (test-NAME.R), e.g. --filter edge-cases;
 #       the default folder is then ../out4/<dt>_run-tests_NAME. Coverage counts only the tests run.
 #       --fail-on-purpose runs only tests/fail_on_purpose.R, whose tests must fail (see that file), with
@@ -114,12 +114,12 @@ local({
 	run_tests <- function() {
 		.step("Run the tests")
 		# Read by local_sim_dir() in helper-shared.R: where the tests write their made-up mail.
-		options(emailclf.keep_simulated = if (args$delete_simulated) NULL else sim_dir)
-		log_info(if (args$delete_simulated) {
-			"Simulated mail is written to temporary folders and deleted after each test (--delete-simulated)"
+		options(emailclf.simulated_dir = sim_dir)
+		log_info(paste("Simulated mail is written to", sim_dir, if (args$delete_simulated) {
+			"(the folder is deleted after the tests: --delete-simulated)"
 		} else {
-			paste("Simulated mail is kept in", sim_dir, "(run with --delete-simulated to delete it)")
-		}, "WARNING")
+			"(kept; run with --delete-simulated to delete it)"
+		}), "WARNING")
 		# covr runs test files, not code: this one runs the whole testthat folder and hands back its results.
 		results_env <- new.env()
 		results_env$log_reporter <- LogReporter$new()
@@ -202,13 +202,17 @@ local({
 	}
 
 	# Every made-up mailbox the tests wrote (recorded by log_simulated) is checked: with --delete-simulated
-	# all must be gone, otherwise all must still be there. WARNING either way: it flags made-up mail.
-	# Returns TRUE per file that is gone.
+	# the whole simulated/ folder is deleted first and all must be gone, otherwise all must still be there.
+	# WARNING either way: it flags made-up mail. Returns TRUE per file that is gone.
 	check_simulated <- function(sim) {
+		if (args$delete_simulated) unlink(sim_dir, recursive = TRUE)
 		gone <- !file.exists(sim)
 		files <- function(label, which) if (any(which)) log_info(paste(c(label, sim[which]), collapse = "\n"), "WARNING")
 		if (args$delete_simulated) {
 			.step("Check that the simulated mail is deleted")
+			left <- dir.exists(sim_dir)
+			log_info(sprintf("Simulated mail folder %s %s", sim_dir, if (left) "is still on disk" else "is deleted"),
+				if (left) "ERROR" else "WARNING")
 			log_info(sprintf("Simulated mail files deleted: %d of %d", sum(gone), length(sim)), "WARNING")
 			files("the files deleted are:", gone)
 			files("the files still on disk are:", !gone)
@@ -261,7 +265,7 @@ local({
 			if (args$coverage) report("coverage", "csv"), report("check_for_data_safety", "json")), winslash = "\\", mustWork = FALSE)
 		safety_check <- list(
 			files_written = I(written),
-			delete_simulated = args$delete_simulated, simulated_dir = if (args$delete_simulated) NULL else sim_dir,
+			delete_simulated = args$delete_simulated, simulated_dir = sim_dir, simulated_dir_deleted = !dir.exists(sim_dir),
 			simulated_files = lapply(seq_along(sim), function(i) list(file = sim[i], deleted = gone[i])),
 			simulated_written = length(sim), simulated_deleted = sum(gone), simulated_all_deleted = all(gone)
 		)

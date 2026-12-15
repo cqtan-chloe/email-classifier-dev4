@@ -43,11 +43,11 @@ The tests write made-up mailboxes. The option `--delete-simulated` decides what 
 
 | | Without `--delete-simulated` (the default) | With `--delete-simulated` |
 |---|---|---|
-| Where the mail goes | `simulated\` inside the run's report folder, one subfolder per mailbox set | Temporary folders |
-| Afterwards | Kept, so you can open it | Deleted after each test |
-| The runner checks | That every file is still there | That every file is gone |
+| Where the mail goes | `simulated\` inside the run's report folder, one subfolder per mailbox set | The same |
+| Afterwards | Kept, so you can open it | The whole `simulated\` folder is deleted after the tests |
+| The runner checks | That every file is still there | That the folder and every file are gone |
 
-Either way, every file is logged with its full path: once when it is written ("fake data is being simulated") and once in the check after the tests. check_for_data_safety_<dt>.json records the choice (`delete_simulated`), the folder (`simulated_dir`), and each file with `"deleted": true` or `false`.
+Either way, every file is logged with its full path: once when it is written ("fake data is being simulated") and once in the check after the tests. check_for_data_safety_<dt>.json records the choice (`delete_simulated`), the folder (`simulated_dir`, and `simulated_dir_deleted`), and each file with `"deleted": true` or `false`.
 
 By default the log shows:
 
@@ -62,9 +62,10 @@ With `--delete-simulated`:
 
 ```
 2026-12-15 06:35:54 STEP    Check that the simulated mail is deleted
+2026-12-15 06:35:54 WARNING Simulated mail folder C:\Users\dev\Documents\360AIO_dec26\out4\<dt>_run-tests\simulated is deleted
 2026-12-15 06:35:54 WARNING Simulated mail files deleted: 15 of 15
 2026-12-15 06:35:54 WARNING the files deleted are:
-2026-12-15 06:35:54 WARNING C:\Users\dev\AppData\Local\Temp\...\c_tmp_edge_...\sample_account_a.mbox
+2026-12-15 06:35:54 WARNING C:\Users\dev\Documents\360AIO_dec26\out4\<dt>_run-tests\simulated\edge_...\sample_account_a.mbox
 ```
 
 These lines are always tagged `WARNING`, as a reminder that the tests used made-up mail. A file that should be gone but isn't is listed under "the files still on disk are:"; one that should be kept but isn't, under "the files missing are:".
@@ -363,6 +364,6 @@ To add a case: write the email in `generate_edge_cases.R`, add its expected resu
 | **Used for** | Testing the pipeline: reading, splitting, training, predicting, writing outputs | Checking the parsing: each email is read correctly |
 | **How many** | Any number (`generate(n, seed)`); the tests use up to 200 | Exactly 53: 49 emails and 4 mailbox files |
 | **How emails are built** | From fields (sender, subject, body, labels); the writer makes the headers | Headers and bytes written exactly as given, so the unusual formats survive |
-| **Output** | `.mbox` files in temporary folders, deleted after each test | `samples/sample_account_a.mbox`, `sample_account_b.mbox` and `sample_file_*.mbox`, committed (written there only when you name `samples`); by hand, by default `..\out4\<dt>_edge_cases\`; the tests write copies to a temporary folder |
+| **Output** | `.mbox` files in the run's `simulated\` folder (temporary folders when testthat is run directly) | `samples/sample_account_a.mbox`, `sample_account_b.mbox` and `sample_file_*.mbox`, committed (written there only when you name `samples`); by hand, by default `..\out4\<dt>_edge_cases\`; the tests write copies to a temporary folder |
 | **How it runs** | Loaded automatically before the tests | Its mailboxes are rebuilt by `test-edge-cases.R`; run it by hand to rewrite the committed files |
 | **Logs** | A WARNING each time it writes a file: "fake data is being simulated", "the files generated is:", then the path. Adding to a file that already exists is logged as "adding N records to:", then the path | The same WARNING, with the paths of all the files it wrote |
