@@ -42,10 +42,17 @@ log_info <- function(msg, level = "INFO") .emit(msg, stderr(), level)
 .simulated <- new.env()
 .simulated$files <- character()
 # Paths are logged in full (a relative OUT_DIR such as "samples" is resolved), so they can be found later.
-log_simulated <- function(paths) {
+# added: the number of records appended to a file that already existed; it is then logged as an
+# addition ("adding N records to: <path>"), not as a new file, so one file is not listed as made twice.
+log_simulated <- function(paths, added = NULL) {
 	full <- normalizePath(paths, winslash = "\\", mustWork = FALSE)
 	.simulated$files <- union(.simulated$files, full)
-	log_info(paste(c("fake data is being simulated", "the files generated is:", full), collapse = "\n"), "WARNING")
+	msg <- if (is.null(added)) {
+		c("fake data is being simulated", "the files generated is:", full)
+	} else {
+		sprintf("adding %d records to: %s", added, full)
+	}
+	log_info(paste(msg, collapse = "\n"), "WARNING")
 }
 
 .show_path <- function(p) if (.Platform$OS.type == "windows") gsub("/", "\\", p, fixed = TRUE) else p

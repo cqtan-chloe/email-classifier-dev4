@@ -1,7 +1,8 @@
 # Tests of R/logger.R: the log line format and the simulated-mail WARNING lines.
 
 test_that(".emit stamps every line of a message with the time and a padded level", {
-	lines <- utils::capture.output(log_info("first\nsecond\n\n", "WARNING"), type = "message")
+	local_no_log() # its made-up lines would read as real warnings in the test log
+	lines <-utils::capture.output(log_info("first\nsecond\n\n", "WARNING"), type = "message")
 	expect_length(lines, 2L)
 	expect_true(all(grepl(LOG_LINE_PATTERN, lines)))
 	expect_equal(substring(lines, 21L), c("WARNING first", "WARNING second"))
@@ -17,6 +18,9 @@ test_that("both mail generators log a WARNING naming every file they write", {
 		"WARNING fake data is being simulated", "WARNING the files generated is:",
 		paste("WARNING", normalizePath(f, winslash = "\\"))
 	))
+	# Writing to the same file again appends: logged as an addition, not as a new file.
+	lines <- utils::capture.output(write_mbox(f, generate(3L, 2L)), type = "message")
+	expect_equal(substring(lines, 21L), paste("WARNING adding 3 records to:", normalizePath(f, winslash = "\\")))
 	gen <- new.env()
 	sys.source(file.path(ROOT, "tests", "generate_edge_cases.R"), envir = gen)
 	written <- NULL

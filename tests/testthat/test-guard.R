@@ -47,7 +47,7 @@ test_that("with no inputs the mail counts as unchanged", {
 	expect_true(guard_mail_unchanged(g))
 })
 
-test_that("the manifest lists files and is written as JSON", {
+test_that("the data safety check lists files and is written as JSON", {
 	dir <- withr::local_tempdir("c_tmp_guard_")
 	writeLines("mail", file.path(dir, "m.mbox"))
 	g <- guard_enter(file.path(dir, "m.mbox"))
@@ -56,8 +56,8 @@ test_that("the manifest lists files and is written as JSON", {
 	guard_note_write(file.path(dir, "w.txt"))
 	guard_note_delete(file.path(dir, "d.txt"))
 	g <- guard_exit()
-	path <- file.path(dir, "manifest.json")
-	guard_write_manifest(g, path)
+	path <- file.path(dir, "check_for_data_safety.json")
+	guard_write_safety_check(g, path)
 	m <- jsonlite::fromJSON(path)
 	expect_true(m$mail_unchanged)
 	expect_equal(basename(m$files_written), "w.txt")

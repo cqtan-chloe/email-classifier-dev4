@@ -35,7 +35,7 @@ Most uncovered lines are rare branches:
 | `c_logs_tests_<dt>.txt` | People | The test log, in the same format as the pipeline's run log: every line starts with the date, time and a tag (`STEP`, `INFO`, `WARNING`, `ERROR`). It records the git commit and versions, every test with its result and time, full failure messages, the test counts, coverage per file with the lines no test ran, and PASS or FAIL |
 | `tests_<dt>.xml` | CI tools | Results in the standard JUnit format, which tools like GitHub Actions or Jenkins can display |
 | `coverage_<dt>.csv` | Analysis | How many times each line of `R/*.R` was run (`file, line, hits`) |
-| `io_manifest_<dt>.json` | Checking what the run left behind | The report files written, and every made-up mailbox the tests wrote, each with `"deleted": true` or `false`, plus `simulated_all_deleted` |
+| `check_for_data_safety_<dt>.json` | Checking what the run left behind | The report files written, and every made-up mailbox the tests wrote, each with `"deleted": true` or `false`, plus `simulated_all_deleted` |
 
 #### Keeping or deleting the made-up mail
 
@@ -47,7 +47,7 @@ The tests write made-up mailboxes. The option `--delete-simulated` decides what 
 | Afterwards | Kept, so you can open it | Deleted after each test |
 | The runner checks | That every file is still there | That every file is gone |
 
-Either way, every file is logged with its full path: once when it is written ("fake data is being simulated") and once in the check after the tests. The manifest records the choice (`delete_simulated`), the folder (`simulated_dir`), and each file with `"deleted": true` or `false`.
+Either way, every file is logged with its full path: once when it is written ("fake data is being simulated") and once in the check after the tests. check_for_data_safety_<dt>.json records the choice (`delete_simulated`), the folder (`simulated_dir`), and each file with `"deleted": true` or `false`.
 
 By default the log shows:
 
@@ -71,17 +71,20 @@ These lines are always tagged `WARNING`, as a reminder that the tests used made-
 
 Running testthat directly (without `run_tests.R`) always uses temporary folders, which are deleted.
 
-A test log looks like this (shortened):
+A test log looks like this (shortened). Each test is logged the moment it ends, so the times show how
+the run progressed, and a run that crashes or hangs shows the last test that finished. After the run,
+"Report the test results" gives only the totals:
 
 ```
 2026-12-14 18:04:58 STEP    Session starts
 2026-12-14 18:04:58 INFO    Run started: "C:/Program Files/R/R-4.3.3/bin/Rscript.exe" tests/run_tests.R
 2026-12-14 18:04:59 INFO    Session info saved in session_info_20261214_180458.json
 2026-12-14 18:04:59 STEP    Run the tests
+2026-12-14 18:05:01 INFO    PASS test-edge-cases.R: edge case 01: (3 expectations, 0.01 s) plain message with one sub-label
+2026-12-14 18:05:06 ERROR   FAIL test-main.R: (1 expectations, 0.01 s) ...
+2026-12-14 18:05:06 ERROR     <what was expected and what the code gave>
+2026-12-14 18:05:08 WARNING SKIP test-main.R: (1 expectations, 0.02 s) ...
 2026-12-14 18:05:09 STEP    Report the test results
-2026-12-14 18:05:09 INFO    PASS test-edge-cases.R: edge case 01: (3 expectations, 0.01 s) plain message with one sub-label
-2026-12-14 18:05:09 ERROR   FAIL test-main.R: (1 expectations, 0.01 s) ...
-2026-12-14 18:05:09 WARNING SKIP test-main.R: (1 expectations, 0.02 s) ...
 2026-12-14 18:05:09 INFO    Tests: 59 (passed 59, failed 0, skipped 0), expectations: 212
 2026-12-14 18:05:09 STEP    Report the coverage
 2026-12-14 18:05:09 INFO    Coverage: 88.6% of 1345 lines
@@ -151,14 +154,14 @@ Run these commands from the `email-classifier-dev4` folder.
 
 ## Test files
 
-There are 97 tests with 331 checks, all passing. They run on made-up mail only, never on real mail. The test files are in `tests/testthat/`:
+There are 97 tests with 332 checks, all passing. They run on made-up mail only, never on real mail. The test files are in `tests/testthat/`:
 
 | File | Tests |
 |---|---|
 | <code>test&#8209;records.R</code> | Address parsing, label cleaning, the primary label, label splitting |
 | <code>test&#8209;read_mailbox.R</code> | Quick checks of single functions on small inputs: the input-list rules and every input error, Gmail label parsing, encoded headers, HTML and tables to text |
 | <code>test&#8209;model.R</code> | TF-IDF, logistic regression probabilities, the classifier's predictions |
-| <code>test&#8209;guard.R</code> | Network blocked and recorded, proxies restored, changed mail detected, reused hashes, the manifest |
+| <code>test&#8209;guard.R</code> | Network blocked and recorded, proxies restored, changed mail detected, reused hashes, the data safety check |
 | <code>test&#8209;edge&#8209;cases.R</code> | Whether the code can parse the 53 edge cases (see below), and that the generator reproduces the committed mailboxes |
 | <code>test&#8209;main.R</code> | A full run (outputs, `session_info` written first, time-stamped log, STEP order, excluded mail, split counts); exit codes 2, 3 and 4; errors during a run; argument parsing; the training/test split |
 | <code>test&#8209;logger.R</code> | Log lines stamped with the time and level; the WARNING lines naming made-up mail; an open log restored after a run |
@@ -362,4 +365,4 @@ To add a case: write the email in `generate_edge_cases.R`, add its expected resu
 | **How emails are built** | From fields (sender, subject, body, labels); the writer makes the headers | Headers and bytes written exactly as given, so the unusual formats survive |
 | **Output** | `.mbox` files in temporary folders, deleted after each test | `samples/sample_account_a.mbox`, `sample_account_b.mbox` and `sample_file_*.mbox`, committed (written there only when you name `samples`); by hand, by default `..\out4\<dt>_edge_cases\`; the tests write copies to a temporary folder |
 | **How it runs** | Loaded automatically before the tests | Its mailboxes are rebuilt by `test-edge-cases.R`; run it by hand to rewrite the committed files |
-| **Logs** | A WARNING each time it writes a file: "fake data is being simulated", "the files generated is:", then the path | The same WARNING, with the paths of all the files it wrote |
+| **Logs** | A WARNING each time it writes a file: "fake data is being simulated", "the files generated is:", then the path. Adding to a file that already exists is logged as "adding N records to:", then the path | The same WARNING, with the paths of all the files it wrote |

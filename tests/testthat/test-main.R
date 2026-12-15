@@ -14,11 +14,11 @@ test_that("a normal run exits 0 and writes its outputs", {
 	expect_equal(run$code, 0L)
 	expect_true(all(c(
 		"session_info.json", "c_logs_run.txt", "excluded.csv", "body_check.csv", "split.json",
-		"predictions.csv", "io_manifest.json"
+		"predictions.csv", "check_for_data_safety.json"
 	) %in% stem_names(out)))
 })
 
-test_that("session_info is the first file written and its hashes match the manifest", {
+test_that("session_info is the first file written and its hashes match the data safety check", {
 	info <- file.info(list.files(out, full.names = TRUE))
 	first <- info$mtime[startsWith(basename(rownames(info)), "session_info_")]
 	expect_true(all(first <= info$mtime))
@@ -27,7 +27,7 @@ test_that("session_info is the first file written and its hashes match the manif
 		"run", "code", "r", "math_libraries", "external_libraries", "locale", "time_zone", "packages",
 		"command_line", "input_args", "infiles"
 	))
-	m <- jsonlite::fromJSON(list.files(out, "^io_manifest_", full.names = TRUE), simplifyVector = FALSE)
+	m <- jsonlite::fromJSON(list.files(out, "^check_for_data_safety_", full.names = TRUE), simplifyVector = FALSE)
 	expect_true(m$mail_unchanged)
 	expect_equal(
 		vapply(s$infiles, `[[`, "", "sha256"),
@@ -122,7 +122,7 @@ test_that("an unexpected error is logged and the session still completes", {
 	expect_match(lines[length(lines) - 1L], "Run finished: stopped by an error")
 	expect_match(lines[length(lines)], "STEP    Session is completed$")
 	expect_true("session_info.json" %in% stem_names(o))
-	expect_true("io_manifest.json" %in% stem_names(o))
+	expect_true("check_for_data_safety.json" %in% stem_names(o))
 })
 
 test_that("--help exits 0", {

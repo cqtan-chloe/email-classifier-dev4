@@ -46,7 +46,7 @@ The steps of a run, in order, with the file that holds each step's code in brack
 10. **Compare**
    - Compare the predicted labels with the real ones [`main.R`]
 11. **Session is completed**
-   - Write `io_manifest_<dt>.json` [`guard.R`]
+   - Write `check_for_data_safety_<dt>.json` [`guard.R`]
    - Release the lock [`lock.R`]
 
 ## The other files

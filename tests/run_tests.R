@@ -5,11 +5,12 @@
 #                                packages, command line; input_args are the runner's own; infiles
 #                                are the committed edge-case mailboxes (samples/*.mbox)
 #         c_logs_tests_<dt>.txt  the test log, in the pipeline's log format ("YYYY-MM-DD HH:MM:SS
-#                                LEVEL message", tags STEP, INFO, WARNING, ERROR): every test, failure
-#                                messages, counts, coverage per file with the lines not run, result
+#                                LEVEL message", tags STEP, INFO, WARNING, ERROR): every test as it
+#                                ends (LogReporter), failure messages, counts, coverage per file with the
+#                                lines not run, result
 #         tests_<dt>.xml         JUnit XML, the format CI tools read
 #         coverage_<dt>.csv      hits per line of R/*.R
-#         io_manifest_<dt>.json  the files written, and every made-up mailbox the tests wrote with
+#         check_for_data_safety_<dt>.json  the files written, and every made-up mailbox the tests wrote with
 #                                whether it was deleted afterwards (it should be: temporary folders)
 #       Usage: Rscript tests/run_tests.R [--out-dir DIR] [--no-coverage] [--filter NAME] [--delete-simulated] [--fail-on-purpose]
 #       --delete-simulated deletes the made-up mail the tests write (temporary folders). Default (FALSE):
@@ -121,10 +122,14 @@ local({
 		}, "WARNING")
 		# covr runs test files, not code: this one runs the whole testthat folder and hands back its results.
 		results_env <- new.env()
+		results_env$log_reporter <- LogReporter$new()
 		assign(".c_test_run", results_env, envir = globalenv())
 		driver <- tempfile("c_tmp_driver_", fileext = ".R")
 		reporter <- sprintf(
-			"testthat::MultiReporter$new(list(testthat::ProgressReporter$new(show_praise = FALSE), testthat::JunitReporter$new(file = %s)))",
+			paste0(
+				"testthat::MultiReporter$new(list(testthat::ProgressReporter$new(show_praise = FALSE), ",
+				"testthat::JunitReporter$new(file = %s), .c_test_run$log_reporter))"
+			),
 			deparse(report("tests", "xml"))
 		)
 		common <- "env = globalenv(), stop_on_failure = FALSE, stop_on_warning = FALSE, load_package = \"none\""
@@ -149,24 +154,46 @@ local({
 		list(results = results_env$results, cov = cov)
 	}
 
-	# Logs each test with its failure messages, then the counts; returns TRUE per failed test.
+	# Logs one test with its failure messages; called by LogReporter as each test ends.
+	log_test <- function(file, test, results, secs) {
+		is <- function(cls) vapply(results, inherits, TRUE, cls)
+		bad <- any(is("expectation_failure") | is("expectation_error"))
+		skipped <- any(is("expectation_skip"))
+		n_warn <- sum(is("expectation_warning"))
+		level <- if (bad) "ERROR" else if (skipped || n_warn > 0L) "WARNING" else "INFO"
+		what <- if (bad) "FAIL" else if (skipped) "SKIP" else "PASS"
+		note <- if (n_warn > 0L) sprintf(", warnings: %d", n_warn) else ""
+		# "LABEL: description" test names (e.g. "edge case 15: ...") keep the label before the counts.
+		name <- regmatches(test, regexpr(": ", test, fixed = TRUE), invert = TRUE)[[1L]]
+		label <- if (length(name) == 2L) paste0(name[1L], ": ") else ""
+		counts <- sprintf("(%d expectations, %.2f s%s)", length(results), secs, note)
+		log_info(trimws(sprintf("%s %s: %s%s %s", what, file, label, counts, name[length(name)]), "right"), level)
+		for (e in results) {
+			if (!inherits(e, "expectation_success")) log_info(gsub("(^|\n)", "\\1  ", conditionMessage(e)), level) # every line indented
+		}
+	}
+
+	# A testthat reporter that logs each test the moment it ends, so the log follows the run as it
+	# happens (and shows how far a run got if it crashes), instead of listing every test at the end.
+	LogReporter <- R6::R6Class("LogReporter", inherit = testthat::Reporter, public = list(
+		cur_file = NULL, t0 = NULL, got = NULL,
+		start_file = function(filename) self$cur_file <- basename(filename),
+		start_test = function(context, test) {
+			self$t0 <- Sys.time()
+			self$got <- list()
+		},
+		add_result = function(context, test, result) self$got[[length(self$got) + 1L]] <- result,
+		end_test = function(context, test) {
+			# Results outside any test (an error at the top of a file) have no test name: testthat reports those itself.
+			if (!is.null(test)) log_test(self$cur_file, test, self$got, as.numeric(difftime(Sys.time(), self$t0, units = "secs")))
+		}
+	))
+
+	# Logs the counts after the run; returns TRUE per failed test.
 	report_results <- function(res) {
 		.step("Report the test results")
 		df <- as.data.frame(res)
 		bad <- df$failed > 0L | df$error
-		for (k in seq_len(nrow(df))) {
-			level <- if (bad[k]) "ERROR" else if (df$skipped[k] || df$warning[k] > 0L) "WARNING" else "INFO"
-			what <- if (bad[k]) "FAIL" else if (df$skipped[k]) "SKIP" else "PASS"
-			note <- if (df$warning[k] > 0L) sprintf(", warnings: %d", df$warning[k]) else ""
-			# "LABEL: description" test names (e.g. "edge case 15: ...") keep the label before the counts.
-			name <- regmatches(df$test[k], regexpr(": ", df$test[k], fixed = TRUE), invert = TRUE)[[1L]]
-			label <- if (length(name) == 2L) paste0(name[1L], ": ") else ""
-			counts <- sprintf("(%d expectations, %.2f s%s)", df$nb[k], df$real[k], note)
-			log_info(trimws(sprintf("%s %s: %s%s %s", what, df$file[k], label, counts, name[length(name)]), "right"), level)
-			for (e in res[[k]]$results) {
-				if (!inherits(e, "expectation_success")) log_info(gsub("(^|\n)", "\\1  ", conditionMessage(e)), level) # every line indented
-			}
-		}
 		log_info(sprintf(
 			"Tests: %d (passed %d, failed %d, skipped %d), expectations: %d",
 			nrow(df), sum(!bad & !df$skipped), sum(bad), sum(df$skipped), sum(df$nb)
@@ -228,18 +255,21 @@ local({
 		log_info(sprintf("Coverage per line saved in %s", basename(report("coverage", "csv"))))
 	}
 
-	# io_manifest_<dt>.json: the files this run wrote and what became of each made-up mailbox.
-	write_manifest <- function(sim, gone) {
+	# check_for_data_safety_<dt>.json: the files this run wrote and what became of each made-up mailbox.
+	write_safety_check <- function(sim, gone) {
 		written <- normalizePath(c(report("session_info", "json"), report("c_logs_tests", "txt"), report("tests", "xml"),
-			if (args$coverage) report("coverage", "csv"), report("io_manifest", "json")), winslash = "\\", mustWork = FALSE)
-		manifest <- list(
+			if (args$coverage) report("coverage", "csv"), report("check_for_data_safety", "json")), winslash = "\\", mustWork = FALSE)
+		safety_check <- list(
 			files_written = I(written),
 			delete_simulated = args$delete_simulated, simulated_dir = if (args$delete_simulated) NULL else sim_dir,
 			simulated_files = lapply(seq_along(sim), function(i) list(file = sim[i], deleted = gone[i])),
 			simulated_written = length(sim), simulated_deleted = sum(gone), simulated_all_deleted = all(gone)
 		)
-		writeLines(jsonlite::toJSON(manifest, auto_unbox = TRUE, pretty = 2, null = "null"), report("io_manifest", "json"), useBytes = TRUE)
-		log_info(sprintf("Files written and simulated mail deleted listed in %s", basename(report("io_manifest", "json"))))
+		writeLines(
+			jsonlite::toJSON(safety_check, auto_unbox = TRUE, pretty = 2, null = "null"), report("check_for_data_safety", "json"),
+			useBytes = TRUE
+		)
+		log_info(sprintf("Files written and simulated mail deleted listed in %s", basename(report("check_for_data_safety", "json"))))
 	}
 
 	# ---- The steps ----
@@ -276,7 +306,7 @@ local({
 	gone <- check_simulated(sim)
 	if (args$coverage) report_coverage(run$cov)
 	log_info(sprintf("Test results saved in %s", basename(report("tests", "xml"))))
-	write_manifest(sim, gone)
+	write_safety_check(sim, gone)
 	log_info(sprintf("Result: %s; reports in %s", if (any(bad)) "FAIL" else "PASS", normalizePath(out_dir)), if (any(bad)) "ERROR" else "INFO")
 	finish(if (any(bad)) 1L else 0L)
 })

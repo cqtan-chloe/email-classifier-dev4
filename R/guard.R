@@ -1,7 +1,7 @@
 # ==== MAINTENANCE NOTES - DO NOT DELETE ====
 # NOTE: R port of emailclf/guard.py: while a guard is active, network calls are blocked and
 #       recorded, data-file reads and file writes are recorded, and input mail files are
-#       hashed (SHA-256) before and after. The manifest has the same keys as Python's.
+#       hashed (SHA-256) before and after. check_for_data_safety_<dt>.json has the same keys as Python's io_manifest.json.
 # WARNING: R has no audit hooks. Blocking covers R's own network entry points (traced to fail)
 #          and libcurl via proxy variables pointed at a closed local port; files read and
 #          written are those the code reports (guard_note_read/guard_note_write), not every
@@ -113,7 +113,7 @@ guard_mail_unchanged <- function(g) {
 	identical(unname(g$hash_before[g$inputs]), unname(g$hash_after[g$inputs])) && !anyNA(g$hash_after)
 }
 
-guard_manifest <- function(g) {
+guard_safety_check <- function(g) {
 	srt <- function(x) sort(unique(x), method = "radix")
 	inputs <- srt(g$inputs)
 	list(
@@ -128,7 +128,7 @@ guard_manifest <- function(g) {
 	)
 }
 
-guard_write_manifest <- function(g, path) {
+guard_write_safety_check <- function(g, path) {
 	dir.create(dirname(path), recursive = TRUE, showWarnings = FALSE)
-	writeLines(jsonlite::toJSON(guard_manifest(g), auto_unbox = TRUE, pretty = 2, null = "null"), path, useBytes = TRUE)
+	writeLines(jsonlite::toJSON(guard_safety_check(g), auto_unbox = TRUE, pretty = 2, null = "null"), path, useBytes = TRUE)
 }

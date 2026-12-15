@@ -1,7 +1,8 @@
 # ==== MAINTENANCE NOTES - DO NOT DELETE ====
-# NOTE: Split from R/main.R; loaded by it. This file: run records: session_info_<dt>.json and what goes in it (code version, versions, command line).
+# NOTE: Split from R/main.R; loaded by it. This file: run records: session_info_<dt>.json and what goes
+#       in it (code version, versions, command line).
 # NOTE: session_info_<dt>.json is the first file a run writes, before the guard starts (so it is
-#       not in the manifest): git commit, R/library/package versions, locale, command line,
+#       not in check_for_data_safety_<dt>.json): git commit, R/library/package versions, locale, command line,
 #       arguments and the input SHA-256s, which are reused as the guard's "before" hashes.
 #       git missing or not a repo gives NA in "code", not an error.
 # ===========================================

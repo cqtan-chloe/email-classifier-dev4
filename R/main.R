@@ -7,7 +7,7 @@
 # NOTE: Each output file is written as soon as its object exists, not at the end of the run.
 # NOTE: c_logs_run_<dt>.txt is written by the run itself: every message (also shown on screen),
 #       the result line, and a start and a finished line (exit code, seconds), even on an error.
-#       It is opened before the guard starts, so it is not in io_manifest. Bad arguments stop the
+#       It is opened before the guard starts, so it is not in check_for_data_safety. Bad arguments stop the
 #       run before the output folder is known, so they leave no log.
 # NOTE: Sender rules are learned and saved in PRIVATE_model_<dt>.rds (m$rules) on every run, but
 #       applied to predictions only with --use-rules.
@@ -23,7 +23,7 @@
 #          PRIVATE_* files hold the full emails (senders, subjects, bodies) and the model
 #          (its vocabulary and rules hold addresses): owner only, never commit or share them.
 # WARNING: Runs stay offline: the guard blocks network calls and hashes the mbox files before
-#          and after; exit 4 (with io_manifest_<dt>.json) means mail changed or network was tried.
+#          and after; exit 4 (with check_for_data_safety_<dt>.json) means mail changed or network was tried.
 # NOTE: Exit codes match Python: 0 ok, 2 bad input or nothing to train on, 3 another run holds
 #       the lock, 4 safety check failed.
 # ===========================================
@@ -284,17 +284,17 @@ main <- function(argv = commandArgs(TRUE)) {
 		error = function(e) {
 			log_info(paste("Run stopped:", conditionMessage(e)), "ERROR")
 			g <- guard_exit()
-			if (!is.null(g) && dir.exists(out)) guard_write_manifest(g, file.path(out, sprintf("io_manifest_%s.json", stamp)))
+			if (!is.null(g) && dir.exists(out)) guard_write_safety_check(g, file.path(out, sprintf("check_for_data_safety_%s.json", stamp)))
 			stop(e)
 		}
 	)
 	if (!is.null(attr(g, "usage"))) {
 		return(.usage_error(attr(g, "usage")))
 	}
-	manifest <- file.path(out, sprintf("io_manifest_%s.json", stamp))
-	guard_write_manifest(g, manifest)
+	safety_check <- file.path(out, sprintf("check_for_data_safety_%s.json", stamp))
+	guard_write_safety_check(g, safety_check)
 	if (!guard_mail_unchanged(g) || length(g$network_attempts)) {
-		log_info(paste("Safety check failed, see", .show_path(manifest)), "WARNING")
+		log_info(paste("Safety check failed, see", .show_path(safety_check)), "WARNING")
 		return(4L)
 	}
 	code

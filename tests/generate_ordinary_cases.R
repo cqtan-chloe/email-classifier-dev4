@@ -9,7 +9,8 @@
 #       Non-ASCII or long-line bodies are written base64 (Python may pick quoted-printable).
 # GOTCHA: Like Python's mailbox.mbox, an existing file is appended to, not replaced.
 # GOTCHA: Needs R/main.R sourced first (new_emails, email_fields, log_simulated).
-# NOTE: write_mbox() logs a WARNING with the file it wrote, so made-up mail is never taken for real.
+# NOTE: write_mbox() logs a WARNING with the file it wrote, so made-up mail is never taken for real;
+#       appending to an existing file is logged as "adding N records to: <path>".
 # ===========================================
 
 # top label -> uses sender sub-label, senders (display name, domain, accounts), subjects
@@ -124,9 +125,11 @@ write_mbox <- function(path, emails, realistic = TRUE) {
 		h <- c(h, "Content-Type: text/plain; charset=\"utf-8\"", paste("Content-Transfer-Encoding:", b$cte), "MIME-Version: 1.0")
 		out <- c(out, from_line, h, "", b$lines, "")
 	}
+	# Checked before opening: open = "ab" creates the file, so afterwards it always exists.
+	appending <- file.exists(path)
 	con <- file(path, open = "ab")
 	on.exit(close(con))
 	if (length(out)) writeBin(charToRaw(enc2utf8(paste0(paste(out, collapse = "\r\n"), "\r\n"))), con)
-	log_simulated(path)
+	log_simulated(path, if (appending) nrow(emails))
 	invisible(path)
 }
