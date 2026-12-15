@@ -7,7 +7,8 @@
 # WARNING: Tests use synthetic mail only (tests/generate_ordinary_cases.R), never the mail in data\.
 # ===========================================
 
-ROOT <- normalizePath(file.path(testthat::test_path(), "..", ".."), winslash = "/")
+# tests/run_tests.R sets emailclf.root; tests/fail_on_purpose.R needs it, as test_path() there is tests/.
+ROOT <- getOption("emailclf.root", normalizePath(file.path(testthat::test_path(), "..", ".."), winslash = "/"))
 if (!exists("main", envir = globalenv(), inherits = FALSE)) {
 	withr::with_options(list(keep.source = TRUE), source(file.path(ROOT, "R", "main.R")))
 }

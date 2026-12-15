@@ -11,11 +11,16 @@
 #         coverage_<dt>.csv      hits per line of R/*.R
 #         io_manifest_<dt>.json  the files written, and every made-up mailbox the tests wrote with
 #                                whether it was deleted afterwards (it should be: temporary folders)
-#       Usage: Rscript tests/run_tests.R [--out-dir DIR] [--no-coverage] [--filter NAME] [--delete-simulated]
+#       Usage: Rscript tests/run_tests.R [--out-dir DIR] [--no-coverage] [--filter NAME] [--delete-simulated] [--fail-on-purpose]
 #       --delete-simulated deletes the made-up mail the tests write (temporary folders). Default (FALSE):
 #       it is kept in <out-dir>/simulated. Either way every file is logged with its full path.
 #       --filter runs only the test files whose name matches NAME (test-NAME.R), e.g. --filter edge-cases;
 #       the default folder is then ../out4/<dt>_run-tests_NAME. Coverage counts only the tests run.
+#       --fail-on-purpose runs only tests/fail_on_purpose.R, whose tests must fail (see that file), with
+#       no coverage; the default folder is then ../out4/<dt>_run-tests_fail_on_purpose. Exit code 1.
+# NOTE: One log line per test: "PASS test-x.R: (n expectations, t s) name". A name "LABEL: description"
+#       (split at its first ": ") logs as "PASS test-x.R: LABEL: (n expectations, t s) description", so the
+#       counts line up; use ": " in a test name only after such a label.
 # NOTE: Exit code 0 when every test passes, 1 when a test fails or errors, 2 for bad arguments or
 #       missing packages (testthat, covr).
 # NOTE: The steps are at the end of local(), after the functions they call; each step is one call.
@@ -27,11 +32,11 @@
 # ===========================================
 
 local({
-	usage <- "usage: Rscript tests/run_tests.R [--out-dir DIR] [--no-coverage] [--filter NAME] [--delete-simulated]"
+	usage <- "usage: Rscript tests/run_tests.R [--out-dir DIR] [--no-coverage] [--filter NAME] [--delete-simulated] [--fail-on-purpose]"
 
 	# The runner's options; quits with status 2 on an unknown or incomplete option.
 	parse_args <- function(argv) {
-		a <- list(out_dir = NULL, coverage = TRUE, filter = NULL, delete_simulated = FALSE)
+		a <- list(out_dir = NULL, coverage = TRUE, filter = NULL, delete_simulated = FALSE, fail_on_purpose = FALSE)
 		i <- 1L
 		while (i <= length(argv)) {
 			if (argv[i] == "--out-dir" && i < length(argv)) {
@@ -44,6 +49,9 @@ local({
 				a$coverage <- FALSE
 			} else if (argv[i] == "--delete-simulated") {
 				a$delete_simulated <- TRUE
+			} else if (argv[i] == "--fail-on-purpose") {
+				a$fail_on_purpose <- TRUE
+				a$coverage <- FALSE
 			} else {
 				message(usage)
 				quit(status = 2L)
@@ -77,13 +85,16 @@ local({
 			if (args$coverage) paste(", covr", utils::packageVersion("covr")) else ""
 		))
 		if (!is.null(args$filter)) log_info(sprintf("Only the test files matching \"%s\" are run", args$filter))
+		if (args$fail_on_purpose) {
+			log_info("Only tests/fail_on_purpose.R is run: its tests must FAIL, to show what a failure looks like", "WARNING")
+		}
 		# Written before the tests run, so it is not counted as covered. Reuses the pipeline's record;
 		# its input_args (made for main.R's arguments) are replaced with the runner's own.
 		samples <- list.files(file.path(root, "samples"), "\\.mbox$", full.names = TRUE)
 		info <- .session_info(stamp, argv, list(input = ""), started, stats::setNames(vapply(samples, sha256_file, ""), samples))
 		info$input_args <- list(
 			out_dir = normalizePath(out_dir, winslash = "/"), coverage = args$coverage, filter = args$filter,
-			delete_simulated = args$delete_simulated, started = format(started, "%Y-%m-%d %H:%M:%S %Z"),
+			delete_simulated = args$delete_simulated, fail_on_purpose = args$fail_on_purpose, started = format(started, "%Y-%m-%d %H:%M:%S %Z"),
 			working_dir = normalizePath(getwd(), winslash = "/")
 		)
 		.write_record(info, report("session_info", "json"), "Session info")
@@ -112,14 +123,18 @@ local({
 		results_env <- new.env()
 		assign(".c_test_run", results_env, envir = globalenv())
 		driver <- tempfile("c_tmp_driver_", fileext = ".R")
-		writeLines(sprintf(
-			paste0(
-				".c_test_run$results <- testthat::test_dir(%s, filter = %s, reporter = testthat::MultiReporter$new(list(",
-				"testthat::ProgressReporter$new(show_praise = FALSE), testthat::JunitReporter$new(file = %s))), ",
-				"env = globalenv(), stop_on_failure = FALSE, stop_on_warning = FALSE, load_package = \"none\")"
-			),
-			deparse(file.path(root, "tests", "testthat")), deparse(args$filter), deparse(report("tests", "xml"))
-		), driver)
+		reporter <- sprintf(
+			"testthat::MultiReporter$new(list(testthat::ProgressReporter$new(show_praise = FALSE), testthat::JunitReporter$new(file = %s)))",
+			deparse(report("tests", "xml"))
+		)
+		common <- "env = globalenv(), stop_on_failure = FALSE, stop_on_warning = FALSE, load_package = \"none\""
+		writeLines(if (args$fail_on_purpose) {
+			sprintf(".c_test_run$results <- testthat::test_file(%s, reporter = %s, %s)",
+				deparse(file.path(root, "tests", "fail_on_purpose.R")), reporter, common)
+		} else {
+			sprintf(".c_test_run$results <- testthat::test_dir(%s, filter = %s, reporter = %s, %s)",
+				deparse(file.path(root, "tests", "testthat")), deparse(args$filter), reporter, common)
+		}, driver)
 		cov <- tryCatch(
 			if (args$coverage) covr::environment_coverage(globalenv(), test_files = driver) else sys.source(driver, envir = new.env()),
 			error = function(e) e
@@ -143,9 +158,13 @@ local({
 			level <- if (bad[k]) "ERROR" else if (df$skipped[k] || df$warning[k] > 0L) "WARNING" else "INFO"
 			what <- if (bad[k]) "FAIL" else if (df$skipped[k]) "SKIP" else "PASS"
 			note <- if (df$warning[k] > 0L) sprintf(", warnings: %d", df$warning[k]) else ""
-			log_info(sprintf("%s %s: %s (%d expectations, %.2f s%s)", what, df$file[k], df$test[k], df$nb[k], df$real[k], note), level)
+			# "LABEL: description" test names (e.g. "edge case 15: ...") keep the label before the counts.
+			name <- regmatches(df$test[k], regexpr(": ", df$test[k], fixed = TRUE), invert = TRUE)[[1L]]
+			label <- if (length(name) == 2L) paste0(name[1L], ": ") else ""
+			counts <- sprintf("(%d expectations, %.2f s%s)", df$nb[k], df$real[k], note)
+			log_info(trimws(sprintf("%s %s: %s%s %s", what, df$file[k], label, counts, name[length(name)]), "right"), level)
 			for (e in res[[k]]$results) {
-				if (!inherits(e, "expectation_success")) log_info(paste0("  ", conditionMessage(e)), level)
+				if (!inherits(e, "expectation_success")) log_info(gsub("(^|\n)", "\\1  ", conditionMessage(e)), level) # every line indented
 			}
 		}
 		log_info(sprintf(
@@ -234,13 +253,19 @@ local({
 	out_dir <- args$out_dir
 	if (is.null(out_dir)) {
 		# The filter is part of the folder name, so characters a folder name cannot hold become "_".
-		tag <- if (is.null(args$filter)) "" else paste0("_", gsub("[^A-Za-z0-9._-]", "_", args$filter))
+		tag <- if (args$fail_on_purpose) {
+			"_fail_on_purpose"
+		} else if (is.null(args$filter)) {
+			""
+		} else {
+			paste0("_", gsub("[^A-Za-z0-9._-]", "_", args$filter))
+		}
 		out_dir <- file.path(dirname(root), "out4", paste0(stamp, "_run-tests", tag))
 	}
 	dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
 	report <- function(name, ext) file.path(out_dir, sprintf("%s_%s.%s", name, stamp, ext))
 	sim_dir <- normalizePath(file.path(out_dir, "simulated"), winslash = "\\", mustWork = FALSE)
-	options(keep.source = TRUE)
+	options(keep.source = TRUE, emailclf.root = root)
 	source(file.path(root, "R", "main.R"))
 	if (args$coverage) suppressMessages(loadNamespace("covr"))
 

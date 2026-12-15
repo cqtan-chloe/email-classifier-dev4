@@ -79,9 +79,9 @@ A test log looks like this (shortened):
 2026-12-14 18:04:59 INFO    Session info saved in session_info_20261214_180458.json
 2026-12-14 18:04:59 STEP    Run the tests
 2026-12-14 18:05:09 STEP    Report the test results
-2026-12-14 18:05:09 INFO    PASS test-edge-cases.R: edge case 01: plain message with one sub-label (3 expectations, 0.01 s)
-2026-12-14 18:05:09 ERROR   FAIL test-main.R: ... (1 expectations, 0.01 s)
-2026-12-14 18:05:09 WARNING SKIP test-main.R: ... (1 expectations, 0.02 s)
+2026-12-14 18:05:09 INFO    PASS test-edge-cases.R: edge case 01: (3 expectations, 0.01 s) plain message with one sub-label
+2026-12-14 18:05:09 ERROR   FAIL test-main.R: (1 expectations, 0.01 s) ...
+2026-12-14 18:05:09 WARNING SKIP test-main.R: (1 expectations, 0.02 s) ...
 2026-12-14 18:05:09 INFO    Tests: 59 (passed 59, failed 0, skipped 0), expectations: 212
 2026-12-14 18:05:09 STEP    Report the coverage
 2026-12-14 18:05:09 INFO    Coverage: 88.6% of 1345 lines
@@ -137,6 +137,12 @@ Run these commands from the `email-classifier-dev4` folder.
 & "C:\Program Files\R\R-4.3.3\bin\Rscript.exe" tests/run_tests.R --delete-simulated
 ```
 
+**The tests that fail on purpose** (see "Failing on purpose" below; ends with `Result: FAIL`):
+
+```powershell
+& "C:\Program Files\R\R-4.3.3\bin\Rscript.exe" tests/run_tests.R --fail-on-purpose
+```
+
 **All tests with plain testthat** (no reports):
 
 ```powershell
@@ -161,7 +167,69 @@ There are 97 tests with 331 checks, all passing. They run on made-up mail only, 
 | <code>test&#8209;session.R</code> | The command line recorded in `session_info`, quoted so it can be pasted back |
 | <code>test&#8209;lock.R</code> | A lock left by a crashed run is taken over |
 
-`testthat/helper-shared.R` loads the code and the ordinary-mail generator for the tests. [test-files.md](test-files.md) lists what each test script holds.
+`testthat/helper-shared.R` loads the code and the ordinary-mail generator for the tests. [what_each_test_file_does.md](what_each_test_file_does.md) lists what each test script holds.
+
+## Failing on purpose: can the tests fail at all?
+
+**The doubt:** every test run ends with `Result: PASS`. Does that mean the code is right, or could the
+tests be unable to fail? A test is only useful if it can catch a mistake. If it can never fail, its
+PASS is meaningless.
+
+**Why `fail_on_purpose.R` exists:** to show that the tests can fail. A PASS is then a real result, not
+simply what the tests always report. Nothing in it is faked, and the log shows exactly what a real
+failure looks like.
+
+**How every test works.** A test does two things:
+
+1. Runs a real function on an input.
+2. Compares what the function returned with the answer the test was told to expect.
+
+If the two match, the test passes; if not, it fails. So a test can fail in two ways: the code gives a
+wrong answer, or the test expects the wrong answer.
+
+**What `fail_on_purpose.R` does: the code is right, the expected answer is wrong.** Take demo 1:
+
+- **The input** is edge case 11, a real test email whose body, "Caf&eacute; tomorrow?", is stored in the
+  ISO-8859-1 character set.
+- **The real code** is `read_mbox()` in `R/read_mailbox.R`. It sees the email says `charset=iso-8859-1`,
+  and `.decode_bytes()` converts the bytes to text. It correctly returns "Caf&eacute; tomorrow?".
+- **The expected answer** in demo 1 is taken from a different email, edge case 12: "Cr&egrave;me
+  br&ucirc;l&eacute;e for two."
+- **The comparison:** "Caf&eacute; tomorrow?" is not "Cr&egrave;me br&ucirc;l&eacute;e for two.", so the test fails.
+
+The code did nothing wrong. It's like marking a student's correct answer to question 11 against the
+answer key for question 12. The point is to show that the test really compares the code's answer with
+the expected one, and reports FAIL when they differ. Demos 2 and 3 work the same way:
+
+| Test | Input | Checked against | Why it fails |
+|---|---|---|---|
+| demo 1 | Edge case 11's email (body in ISO-8859-1) | Case 12's expected body | The code decodes email 11's own body, not email 12's |
+| demo 2 | Edge case 05's email (no subject, empty body) | Case 01's expected sender | Email 05 comes from another sender |
+| demo 3 | A whole run (`main()`) on the edge-case mailboxes in `samples/` | The counts of the normal 200-email run (204 emails in, 4 left out) | The sample mailboxes hold 47 emails, 2 of them unlabelled |
+
+The file is kept outside `tests/testthat/`, so normal runs never run it and stay at `Result: PASS`.
+Run it on its own (no coverage; reports in `..\out4\<dt>_run-tests_fail_on_purpose\`; exit code 1):
+
+```powershell
+& "C:\Program Files\R\R-4.3.3\bin\Rscript.exe" tests/run_tests.R --fail-on-purpose
+```
+
+Each failure is an ERROR line, then the failed check, what was expected and what the code gave:
+
+```
+2026-12-15 11:19:50 ERROR   FAIL fail_on_purpose.R: demo 2: (1 expectations, 0.03 s) edge case 05's email (no subject, empty body) checked against case 01's expected sender
+2026-12-15 11:19:50 ERROR     Expected `got$address` to equal "deals@storea.example".
+2026-12-15 11:19:50 ERROR     Differences:
+2026-12-15 11:19:50 ERROR     1/1 mismatches
+2026-12-15 11:19:50 ERROR     x[1]: "notices@example.org"
+2026-12-15 11:19:50 ERROR     y[1]: "deals@storea.example"
+...
+2026-12-15 11:19:50 ERROR   Tests: 3 (passed 0, failed 3, skipped 0), expectations: 5
+2026-12-15 11:19:50 ERROR   Result: FAIL; reports in ...\out4\<dt>_run-tests_fail_on_purpose
+```
+
+`x` is what the code gave and `y` is what the test expected. If any of these tests ever passes, the
+checks have stopped comparing what they claim to compare: look at that test first.
 
 ## Testing edge cases: emails in unusual formats
 

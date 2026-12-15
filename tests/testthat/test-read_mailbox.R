@@ -3,7 +3,7 @@
 
 input_error <- function(expr) testthat::expect_error(expr, class = "emailclf_input_error")
 
-test_that("input_files reads a .txt list: BOM, quotes, comments, blank lines, relative paths, duplicates", {
+test_that("input_files reads a .txt list with BOM, quotes, comments, blank lines, relative paths, duplicates", {
 	dir <- withr::local_tempdir("c_tmp_in_")
 	file.create(file.path(dir, c("a.mbox", "b.mbox")))
 	lst <- file.path(dir, "list.txt")
@@ -56,7 +56,7 @@ test_that(".decode_rfc2047 decodes base64 and quoted-printable words", {
 	expect_equal(.decode_rfc2047("plain text"), "plain text")
 })
 
-test_that(".body_text turns HTML into text: entities, tables, tags, URL queries", {
+test_that(".body_text turns HTML into text (entities, tables, tags, URL queries)", {
 	html <- "<p>Hello&nbsp;<b>World</b></p><table><tr><td>A</td><td>B</td></tr><tr><td>C</td><td>D</td></tr></table>"
 	expect_equal(.body_text(html, html = TRUE), "Hello World A B | C D")
 	expect_equal(.body_text("See https://x.com/a/b?utm=1&k=2 now"), "See https://x.com/a/b now")
